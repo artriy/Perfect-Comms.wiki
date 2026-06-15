@@ -1,6 +1,6 @@
 # Listener Origin
 
-This primitive relocates **where the local player hears from**. Normally you hear proximity audio from your own body; a listener-origin override makes you hear from somewhere else — another player, a camera, a fixed point.
+This primitive relocates **where the local player hears from**. Normally you hear proximity audio from your own body; a listener-origin override makes you hear from somewhere else - another player, a camera, a fixed point.
 
 ← Back to **[Mod Integration](Mod-Integration)**
 
@@ -46,7 +46,7 @@ new VoiceListenerResult(
 
 ## Patterns
 
-**Possession — hear entirely as the victim:**
+**Possession - hear entirely as the victim:**
 
 ```csharp
 PerfectCommsApi.RegisterListenerOrigin("com.me.mymod", local =>
@@ -55,7 +55,7 @@ PerfectCommsApi.RegisterListenerOrigin("com.me.mymod", local =>
         : null);
 ```
 
-**Spirit link — hear your own surroundings AND a linked ghost's:**
+**Spirit link - hear your own surroundings AND a linked ghost's:**
 
 ```csharp
 PerfectCommsApi.RegisterListenerOrigin("com.me.mymod", local =>
@@ -68,7 +68,7 @@ PerfectCommsApi.RegisterListenerOrigin("com.me.mymod", local =>
 
 ## Notes
 
-- **Local player only** — this controls *your* hearing, not how others hear you. To change how a player is *heard*, use a [Gate](Mod-Integration-Gate) or [Channel](Mod-Integration-Channels).
+- **Local player only** - this controls *your* hearing, not how others hear you. To change how a player is *heard*, use a [Gate](Mod-Integration-Gate) or [Channel](Mod-Integration-Channels).
 - **Built-in control hearing wins.** If a supported mod's built-in control ability (e.g. an existing puppeteer/parasite) is already relocating your hearing this frame, your override stands aside. Otherwise it applies.
 - Reuses the same engine path as built-in control hearing, so spatial falloff, sight, and occlusion all work from the new origin exactly as they would from your body.
 - Fail-closed: a throwing callback yields `null` (normal hearing).
@@ -77,5 +77,5 @@ PerfectCommsApi.RegisterListenerOrigin("com.me.mymod", local =>
 
 ## Next
 
-- **[Host Options & Tabs](Mod-Integration-Host-Options)** — make the effect host-configurable.
-- **[API Reference](Mod-Integration-API-Reference)** — full signatures.
+- **[Host Options & Tabs](Mod-Integration-Host-Options)** - make the effect host-configurable.
+- **[API Reference](Mod-Integration-API-Reference)** - full signatures.

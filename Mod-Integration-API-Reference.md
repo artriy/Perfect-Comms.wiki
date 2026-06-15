@@ -127,7 +127,7 @@ Stored and synced as `modId.Key`. `Label` supports rich-text markup.
 
 - **Callbacks run ~20×/second.** Keep them cheap and allocation-light.
 - **Fail-closed.** A throwing callback is treated as `Pass` / `null` / option default. The voice frame never breaks.
-- **Local & convergent.** All callbacks evaluate on each client from local game state, so verdicts converge with no networking — except host option *values*, which are synced from the host automatically.
+- **Local & convergent.** All callbacks evaluate on each client from local game state, so verdicts converge with no networking - except host option *values*, which are synced from the host automatically.
 - **Namespaced.** Channel keys and option keys are scoped by `modId`; mods cannot collide.
 
 ---

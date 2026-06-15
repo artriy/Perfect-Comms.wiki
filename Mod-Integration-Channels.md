@@ -1,6 +1,6 @@
 # Channels: Private & Team Radio
 
-A channel lets two (or more) players hear each other **beyond proximity** — team comms, faction radio, or a private one-to-one link — with a chosen audio shape (full-volume radio, muffled, or proximity-shaped).
+A channel lets two (or more) players hear each other **beyond proximity** - team comms, faction radio, or a private one-to-one link - with a chosen audio shape (full-volume radio, muffled, or proximity-shaped).
 
 ← Back to **[Mod Integration](Mod-Integration)**
 
@@ -39,17 +39,17 @@ new VoiceChannelResult(
 
 | `VoiceAudioShape` | Sound |
 | :--- | :--- |
-| `Radio` *(default)* | Full volume, no falloff — classic team comms. |
+| `Radio` *(default)* | Full volume, no falloff - classic team comms. |
 | `Muffle` | Heard, but low-pass filtered. Good for "muffled link" effects. |
-| `Proximity` | Proximity-shaped — still falls off with distance, but the pair are linked. |
+| `Proximity` | Proximity-shaped - still falls off with distance, but the pair are linked. |
 
 `Volume` (0–1) scales the channel audio.
 
 ### Directional channels
 
-`TwoWay: true` (default) — both players hear each other.
+`TwoWay: true` (default) - both players hear each other.
 
-`TwoWay: false` — a one-directional link. The reverse direction is suppressed unless the listener also shares a two-way link. Use this for "this role hears its target, but the target does not hear back".
+`TwoWay: false` - a one-directional link. The reverse direction is suppressed unless the listener also shares a two-way link. Use this for "this role hears its target, but the target does not hear back".
 
 ---
 
@@ -98,13 +98,13 @@ PerfectCommsApi.RegisterVoiceChannel("com.me.mymod", ctx =>
 
 ## Notes
 
-- The channel route is evaluated **after** mutes — a player muted by a [Gate](Mod-Integration-Gate) stays muted even if they share a channel.
+- The channel route is evaluated **after** mutes - a player muted by a [Gate](Mod-Integration-Gate) stays muted even if they share a channel.
 - Channels apply in both **meeting** and **task** phases (mirroring the built-in team radio), before built-in radio resolves.
-- Like every primitive, channel resolution is **local and fail-closed** — a throwing callback yields `null` (no channel).
+- Like every primitive, channel resolution is **local and fail-closed** - a throwing callback yields `null` (no channel).
 
 ---
 
 ## Next
 
-- **[Listener Origin](Mod-Integration-Listener-Origin)** — relocate where a player hears from.
-- **[Host Options & Tabs](Mod-Integration-Host-Options)** — gate a channel behind a host toggle.
+- **[Listener Origin](Mod-Integration-Listener-Origin)** - relocate where a player hears from.
+- **[Host Options & Tabs](Mod-Integration-Host-Options)** - gate a channel behind a host toggle.

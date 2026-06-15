@@ -1,6 +1,6 @@
 # Host Options & Tabs
 
-Give the host configurable voice settings for your mod, and your own tab in the Perfect Comms host settings panel. Option values are **synced from the host to every client** automatically over the authenticated settings RPC — you never touch networking.
+Give the host configurable voice settings for your mod, and your own tab in the Perfect Comms host settings panel. Option values are **synced from the host to every client** automatically over the authenticated settings RPC - you never touch networking.
 
 ← Back to **[Mod Integration](Mod-Integration)**
 
@@ -46,7 +46,7 @@ PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
 int ghostMode = ctx.GetEnumOption("GhostVoice");
 ```
 
-The value every client reads is the **host's** value — clients cannot forge it. When the host flips a toggle, the change is broadcast and every client's callbacks immediately see the new value.
+The value every client reads is the **host's** value - clients cannot forge it. When the host flips a toggle, the change is broadcast and every client's callbacks immediately see the new value.
 
 ---
 
@@ -59,8 +59,8 @@ PerfectCommsApi.RegisterModTab(Mod, "My Mod");
 // every RegisterHostOption / RegisterHostEnumOption under `Mod` renders inside this tab
 ```
 
-- Tab **labels are local** (no sync) — every client with your mod registers the same label.
-- A client **without** your mod simply does not render the tab — fail-soft, no errors.
+- Tab **labels are local** (no sync) - every client with your mod registers the same label.
+- A client **without** your mod simply does not render the tab - fail-soft, no errors.
 - Options appear in registration order (toggles, then enums).
 
 A complete host-configurable mod:
@@ -86,11 +86,11 @@ private static void RegisterVoice()
 
 Option values ride a trailing, **hash-keyed** block appended to the host's settings RPC. Because entries are keyed by a hash of `modId.Key` rather than a fixed byte offset, adding or removing options never shifts the rest of the packet, and older clients that stop reading before the block simply keep their defaults. The wire format is forward- and backward-compatible by construction.
 
-You do not need to do anything for this — registering an option is enough.
+You do not need to do anything for this - registering an option is enough.
 
 ---
 
 ## Next
 
-- **[API Reference](Mod-Integration-API-Reference)** — every type and method.
+- **[API Reference](Mod-Integration-API-Reference)** - every type and method.
 - **[Gate](Mod-Integration-Gate)** · **[Channels](Mod-Integration-Channels)** · **[Listener Origin](Mod-Integration-Listener-Origin)**

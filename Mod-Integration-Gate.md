@@ -24,7 +24,7 @@ PerfectCommsApi.RegisterVoiceRule("com.me.mymod", ctx =>
     if (MyRoles.IsConfused(ctx.Player))
         return VoiceRuleResult.Muffle("Confused");  // heard but low-pass filtered
 
-    return VoiceRuleResult.Pass;                    // no opinion — defer to other rules
+    return VoiceRuleResult.Pass;                    // no opinion - defer to other rules
 });
 ```
 
@@ -36,7 +36,7 @@ PerfectCommsApi.RegisterVoiceRule("com.me.mymod", ctx =>
 | `VoiceRuleResult.Muffle(reason)` | Player is heard through a low-pass filter. |
 | `VoiceRuleResult.Pass` | No opinion. Built-in rules and other mods decide. |
 
-The **first non-`Pass` verdict wins** across all registered mods, so keep rules specific — return `Pass` whenever your role does not apply.
+The **first non-`Pass` verdict wins** across all registered mods, so keep rules specific - return `Pass` whenever your role does not apply.
 
 ---
 
@@ -59,9 +59,9 @@ While the predicate returns `true`, all voice in that phase is muted.
 ## How it behaves
 
 - **Phase-aware.** Gates only apply in the phase you check (`ctx.Phase`) or the phase you registered a global gate for. The four phases are `Lobby`, `Tasks`, `Meeting`, `Exile`.
-- **Your own mic too.** If a rule mutes the *local* player, their microphone is gated locally — they cannot transmit. This is automatic.
+- **Your own mic too.** If a rule mutes the *local* player, their microphone is gated locally - they cannot transmit. This is automatic.
 - **Fail-closed.** If your callback throws, it is treated as `Pass`. The voice frame never breaks.
-- **Local-only.** Verdicts are computed on each client from your own role state, so all clients converge — no networking.
+- **Local-only.** Verdicts are computed on each client from your own role state, so all clients converge - no networking.
 
 ---
 
@@ -98,5 +98,5 @@ PerfectCommsApi.RegisterVoiceRule("com.me.mymod", ctx =>
 
 ## Next
 
-- **[Channels](Mod-Integration-Channels)** — let players hear each other, instead of muting.
-- **[Host Options & Tabs](Mod-Integration-Host-Options)** — make a rule host-configurable.
+- **[Channels](Mod-Integration-Channels)** - let players hear each other, instead of muting.
+- **[Host Options & Tabs](Mod-Integration-Host-Options)** - make a rule host-configurable.
