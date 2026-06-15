@@ -19,8 +19,9 @@ void RegisterGlobalGate(string modId, VoicePhaseKind phase, Func<bool> isActive,
 // Channel
 void RegisterVoiceChannel(string modId, Func<VoiceRuleContext, VoiceChannelResult?> channel);
 
-// Listener origin
+// Listener origin + filter
 void RegisterListenerOrigin(string modId, Func<PlayerControl, VoiceListenerResult?> origin);
+void RegisterListenerFilter(string modId, Func<PlayerControl, bool> shouldMuffle);
 
 // Host options + tab
 void RegisterHostOption(string modId, VoiceHostOption option);
@@ -91,10 +92,11 @@ sealed record VoiceChannelResult(
     string Key,
     bool TwoWay = true,
     VoiceAudioShape Shape = VoiceAudioShape.Radio,
-    float Volume = 1f);
+    float Volume = 1f,
+    Vector2? Origin = null);
 ```
 
-Two players resolving the same `Key` hear each other. Keys are namespaced by `modId` internally. Return `null` for "not on a channel".
+Two players resolving the same `Key` hear each other. Keys are namespaced by `modId` internally. Return `null` for "not on a channel". Set `Origin` (with `Shape: Proximity`) to make the channel spatial - heard from that point with falloff (e.g. a Medium seance heard from the spirit position).
 
 ---
 

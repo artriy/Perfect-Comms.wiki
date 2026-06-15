@@ -75,6 +75,18 @@ PerfectCommsApi.RegisterListenerOrigin("com.me.mymod", local =>
 
 ---
 
+## Related: Listener filter (muffle what you hear)
+
+Listener-origin changes *where* you hear from. A listener **filter** changes *how* you hear: while active, it muffles ALL incoming audio for the local player (a low-pass on what you hear, not on what you say). Use it for blinded / flashed / hypnotised hearing effects.
+
+```csharp
+PerfectCommsApi.RegisterListenerFilter("com.me.mymod", local => MyRoles.IsBlinded(local));
+```
+
+While the predicate returns true, everything the local player hears is muffled. No netcode; fail-closed (a throw = no muffle). This is the listener-side counterpart to a [Gate](Mod-Integration-Gate)'s `Muffle`, which muffles a specific speaker rather than all incoming audio.
+
+---
+
 ## Next
 
 - **[Host Options & Tabs](Mod-Integration-Host-Options)** - make the effect host-configurable.

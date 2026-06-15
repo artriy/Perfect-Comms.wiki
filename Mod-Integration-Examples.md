@@ -156,7 +156,7 @@ PerfectCommsApi.RegisterVoiceChannel(Mod, ctx =>
 });
 ```
 
-> Channels are full-volume radio by default. For a spatial séance (you only hear the medium near the body), set `Shape: VoiceAudioShape.Proximity` and additionally relocate the living medium's hearing to the séance spot with [Listener Origin](Mod-Integration-Listener-Origin).
+> Channels are full-volume radio by default. For a spatial seance (the ghost is loud near the spirit point and fades with distance), set `Shape: VoiceAudioShape.Proximity` and pass `Origin: spiritPosition` on the channel result - the listener then hears from that point with falloff, no separate listener-origin call needed. See [Channels: Spatial channels](Mod-Integration-Channels#spatial-channels-origin).
 
 ---
 

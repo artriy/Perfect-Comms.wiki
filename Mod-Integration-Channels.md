@@ -41,9 +41,22 @@ new VoiceChannelResult(
 | :--- | :--- |
 | `Radio` *(default)* | Full volume, no falloff - classic team comms. |
 | `Muffle` | Heard, but low-pass filtered. Good for "muffled link" effects. |
-| `Proximity` | Proximity-shaped - still falls off with distance, but the pair are linked. |
+| `Proximity` | Proximity-shaped - falls off with distance. By default from the speaker's body; set `Origin` to hear from a fixed point. |
 
-`Volume` (0–1) scales the channel audio.
+`Volume` (0-1) scales the channel audio.
+
+### Spatial channels (`Origin`)
+
+A `Proximity` channel can carry an `Origin` point. When set, the listener hears the speaker **as if the audio came from `Origin`**, with normal distance falloff - not from the speaker's body. This is how a Medium seance is heard from the spirit's location: stand near the spirit point and the ghost is loud; walk away and it fades.
+
+```csharp
+PerfectCommsApi.RegisterVoiceChannel("com.me.mymod", ctx =>
+    MyRoles.SeancePoint(ctx.Player) is Vector2 spirit
+        ? new VoiceChannelResult("seance", Shape: VoiceAudioShape.Proximity, Origin: spirit)
+        : null);
+```
+
+`Origin` is only used when `Shape` is `Proximity`. Spatial routing needs a listener position, so it applies during the task phase (where players have positions); in meetings the channel falls back to flat audio.
 
 ### Directional channels
 
