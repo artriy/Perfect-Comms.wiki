@@ -1,6 +1,6 @@
 # Installing Perfect Comms
 
-Perfect Comms is a BepInEx plugin for Among Us. It needs MiraAPI and Reactor present.
+Perfect Comms is a standalone BepInEx plugin for Among Us. Its only hard dependency is **BepInEx**. It does **not** require MiraAPI or Reactor.
 
 ## Quick install (with dependencies)
 
@@ -8,11 +8,11 @@ Perfect Comms is a BepInEx plugin for Among Us. It needs MiraAPI and Reactor pre
 2. Extract it into your Among Us install folder (the folder containing `Among Us.exe`).
 3. Launch the game. You should see Perfect Comms load in the BepInEx console.
 
-This bundle includes BepInEx, MiraAPI, and Reactor. It does **not** include TOU-Mira.
+This bundle includes **BepInEx and `PerfectComms.dll` only**. It does not bundle MiraAPI, Reactor, or TOU-Mira - none of them are needed for Perfect Comms to run.
 
 ## DLL-only install
 
-If your mod pack already ships BepInEx, MiraAPI, and Reactor, just drop the plugin in:
+If you already have BepInEx 6 (Unity IL2CPP) set up, just drop the plugin in:
 
 ```text
 BepInEx/plugins/PerfectComms.dll
@@ -28,17 +28,19 @@ Use `PerfectComms.dll` for Windows and `PerfectCommsAndroid.dll` for Android.
 
 ## Requirements
 
-| Component | Needed | In the zip? |
+| Component | Needed by Perfect Comms | In the zip? |
 | :--- | :--- | :--- |
-| BepInEx | Yes | Yes |
-| MiraAPI | Yes | Yes |
-| Reactor | Yes | Yes |
-| TOU-Mira | Optional (unlocks role voice behaviours) | No |
+| BepInEx (Unity IL2CPP 6) | Yes | Yes |
+| MiraAPI | No | No |
+| Reactor | No | No |
+| TOU-Mira | No (optional - unlocks extra role voice behaviours when present) | No |
+
+Perfect Comms detects supported mods (like TOU-Mira) at runtime and activates their voice behaviours only when they are installed. Those mods bring their own MiraAPI/Reactor; Perfect Comms never loads or requires them itself.
 
 ## Troubleshooting
 
 - **No voice HUD:** confirm `PerfectComms.dll` is in `BepInEx/plugins` and the BepInEx console shows it loading.
-- **Missing-dependency errors:** use the `+dependencies.zip` bundle, or add MiraAPI and Reactor to your pack.
 - **Can't hear anyone:** check your mic/speaker device in the local settings, and that you are in a Perfect Comms lobby with other compatible clients.
+- **Installing alongside a role mod:** Perfect Comms coexists with mods that use MiraAPI/Reactor (such as TOU-Mira) in the same `BepInEx/plugins` folder. Let that mod provide its own MiraAPI/Reactor; do not add duplicates.
 
-See also: [Host Settings](Host-Settings) · [Controls](Controls)
+See also: [Host Settings](Host-Settings) - [Controls](Controls)
