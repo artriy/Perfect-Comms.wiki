@@ -73,6 +73,7 @@ That is a complete, working integration. A gagged player is muted in meetings; e
 
 ## Next
 
+- Want copy-paste role recipes (Blackmailer, Jailor, Puppeteer, Medium, ...)? **[Examples](Mod-Integration-Examples)**.
 - New to it? Read **[Gate](Mod-Integration-Gate)** first - it covers the majority of role behaviours.
 - Need team comms or private channels? **[Channels](Mod-Integration-Channels)**.
 - Building a "hear from elsewhere" role? **[Listener Origin](Mod-Integration-Listener-Origin)**.
