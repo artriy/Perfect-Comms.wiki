@@ -1,120 +1,167 @@
 # Host Options & Tabs
 
-Host options give a mod session-local toggles and enum steppers in the Perfect Comms host panel. Their current values travel with the host-settings snapshot so callbacks on clients that registered the same option can read the host's selection.
+Host options add session-local controls to the Perfect Comms host panel. Their values travel in the host-settings snapshot so compatible clients can evaluate the same voice policy. API 1.1 supports toggles, enum steppers, numeric rows, descriptions, and conditional visibility.
 
-← Back to **[Mod Integration](Mod-Integration)**
+Back to **[Mod Integration](Mod-Integration)**
 
 ---
 
-## Declare options
-
-Register options once after confirming Perfect Comms is loaded:
+## Register a tab and rows
 
 ```csharp
 const string Mod = "com.me.mymod";
 
+PerfectCommsApi.RegisterModTab(Mod, "My Mod");
+
 PerfectCommsApi.RegisterHostOption(
     Mod,
     new VoiceHostOption(
-        Key: "MuteSilenced",
-        Label: "<b>Silencer</b>: Mute Silenced",
+        Key: "EnableSpiritVoice",
+        Label: "<b>Medium</b>: Spirit Voice",
         Default: true)
     {
-        Description = "Prevents silenced players from transmitting voice."
+        Description = "Lets the configured Medium route hear spirits."
     });
 
 PerfectCommsApi.RegisterHostEnumOption(
     Mod,
     new VoiceHostEnumOption(
-        Key: "GhostVoice",
-        Label: "<b>Spirit</b>: Ghost Voice",
-        Default: 0,
-        Choices: new[] { "Off", "Both" })
+        Key: "SpiritDirection",
+        Label: "Spirit Direction",
+        Default: 3,
+        Choices: new[] { "None", "Medium → Ghost", "Ghost → Medium", "Both" })
     {
-        Description = "Enables a two-way spirit channel."
+        Description = "Chooses which side can transmit."
+    });
+
+PerfectCommsApi.RegisterHostNumberOption(
+    Mod,
+    new VoiceHostNumberOption(
+        Key: "SpiritVolume",
+        Label: "Spirit Volume",
+        Default: 0.8f,
+        Min: 0f,
+        Max: 1f,
+        Step: 0.05f,
+        Format: "0%")
+    {
+        Description = "Sets the Medium route volume.",
+        Visible = ctx => ctx.GetOption("EnableSpiritVoice")
     });
 ```
 
-`Description` becomes the option's in-game help text. `Label` supports the rich-text markup used by the built-in host settings.
+`Description` becomes the row's help text. `Label` supports the same rich text used by built-in host settings.
 
-### Caller validation requirements
-
-API 1.1 silently ignores an empty `modId` or null option, but it does not otherwise validate option declarations. The integrating mod must ensure:
-
-- `modId` is a stable, case-sensitive reverse-DNS id;
-- `Key` is non-empty, stable, case-sensitive, and simple (avoid `.` and control characters);
-- option keys are unique within the mod;
-- enum `Choices` is non-null and non-empty;
-- enum `Default` is in `0..Choices.Length - 1`;
-- callbacks handle an unexpected enum integer safely when clients have mismatched versions.
-
-Duplicate option registrations are not deduplicated. They create duplicate rows while sharing the first value registered for the composed key. Register once.
+One exact `modId` gets one tab; the first label wins. Options render only when their mod id has a tab. Rows are grouped as toggles, then enums, then numbers, preserving registration order within each group.
 
 ---
 
-## Read values
+## Conditional visibility
 
-`VoiceRuleContext`, `VoiceOverlayViewerContext`, and `VoiceOverlaySpeakerContext` expose accessors for options registered under the same `modId` as the callback:
+Every option type has:
 
 ```csharp
-PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
-    ctx.GetOption("MuteSilenced") && MyRoles.IsSilenced(ctx.Player)
-        ? VoiceRuleResult.Mute("Silenced")
-        : VoiceRuleResult.Pass);
-
-PerfectCommsApi.RegisterVoiceChannel(Mod, ctx =>
-    ctx.GetEnumOption("GhostVoice") != 0 && MyRoles.IsSpirit(ctx.Player)
-        ? new VoiceChannelResult("spirit")
-        : null);
+public Func<VoiceHostOptionContext, bool>? Visible { get; init; }
 ```
 
-Pass the bare option key. Perfect Comms composes it as `modId.Key` for local storage and synchronization.
-
-Listener-origin and listener-filter callbacks receive only `PlayerControl`; they do not have option accessors. Resolve any controlling option state elsewhere in your integration before those callbacks read it.
-
----
-
-## Add one mod tab
+`VoiceHostOptionContext` exposes bare-key `GetOption`, `GetEnumOption`, and `GetNumberOption`, automatically scoped to the option's `modId`.
 
 ```csharp
-PerfectCommsApi.RegisterModTab(Mod, "My Mod");
+Visible = ctx =>
+    ctx.GetOption("EnableSpiritVoice") &&
+    ctx.GetEnumOption("SpiritDirection") != 0
 ```
 
-Options render only when the same `modId` also has a tab. One tab is supported per exact `modId`; the first registration fixes its label and later `RegisterModTab` calls for that id are ignored.
+Visibility changes presentation only; hiding a row does not reset its value. A throwing visibility callback shows the row so a callback failure does not make configuration unreachable.
 
-Tabs appear in tab-registration order beneath **MOD BEHAVIOUR**. Inside a tab, all toggles render first in toggle-registration order, followed by all enums in enum-registration order. A client without the mod does not register or render its tab.
-
----
-
-## Value lifetime and synchronization
-
-- Values are session-local memory owned by Perfect Comms. They are not written to the mod's or Perfect Comms' BepInEx configuration and reset to registered defaults after restart/re-registration.
-- Only option values are synchronized. Tab labels, option labels, choices, descriptions, and callback state are local declarations; clients need compatible mod/API registrations for matching behavior.
-- Unknown option hashes on a client are ignored. A client without the option keeps no callback-visible value for it.
-- The host-settings snapshot supports at most **256 synchronized mod options total across all installed mods**. Exceeding that limit prevents the settings snapshot from being sent.
-
-### Key and trust limitations
-
-The wire block identifies each option with a 32-bit hash of `modId.Key`. It is offset-independent, but it is not collision-proof. Stable reverse-DNS ids and simple unique keys reduce accidental ambiguity; API 1.1 does not detect hash collisions.
-
-Host-object matching on the settings RPC is a lobby-compatibility check, not hostile-client authentication. Host options are appropriate for cooperative lobby policy, not security-sensitive authorization. Do not claim that a modified client is unable to forge or ignore values.
+Avoid visibility cycles where row A depends on B while B depends on A. Use a stable parent toggle/enum for dependent rows.
 
 ---
 
-## Registration lifecycle
+## Read values in callbacks
 
-All registration methods except `RegisterModTab` accumulate duplicates. If an integration can be initialized more than once, guard it or call:
+Pass the bare key. Perfect Comms composes `modId.Key` internally:
 
 ```csharp
-PerfectCommsApi.Unregister(Mod);
+PerfectCommsApi.RegisterVoicePairRule(Mod, ctx =>
+{
+    if (!ctx.GetOption("EnableSpiritVoice"))
+        return VoicePairResult.Pass;
+
+    return MyMedium.IsAllowedPair(ctx)
+        ? VoicePairResult.Route(
+            VoicePairRouteShape.Ghost,
+            ctx.GetNumberOption("SpiritVolume"))
+        : VoicePairResult.Pass;
+});
 ```
 
-before registering again. `Unregister(modId)` removes every callback, gate, channel, origin, filter, overlay rule, tab, option declaration, local value, and remote default/value for that id. API 1.1 has no per-option or per-callback unregister method.
+All new contextual callbacks expose the same three accessors:
+
+- speaker, channel, and player-trait contexts;
+- contextual global gate;
+- listener origin and listener filter contexts;
+- listener/speaker pair context;
+- phase observer context;
+- overlay viewer and speaker contexts;
+- option visibility context.
+
+The original listener delegates take only `PlayerControl`; use the contextual listener registrations when they need option access.
+
+---
+
+## Numeric normalization
+
+A numeric declaration is ignored unless:
+
+- `Key` is non-empty;
+- `Default`, `Min`, `Max`, and `Step` are finite;
+- `Max >= Min`; and
+- `Step > 0`.
+
+The default, host changes, and received values are clamped to `Min..Max` and rounded to the nearest step relative to `Min`.
+
+`Format` controls display formatting only. Choose a format that matches the stored value, such as `"0.0"`, `"0%"`, or `"0.00 s"`.
+
+Bool and enum declarations retain the original compatibility behavior and are caller-validated. Use a stable, non-empty, case-sensitive key; provide a non-empty enum choice array and a valid default index; and handle an unexpected enum integer defensively when mod versions differ.
+
+---
+
+## Lifetime, sync, and compatibility
+
+- Values are session-local memory. They are not written to either mod's BepInEx config and restart at registered defaults.
+- Only values are synchronized. Tabs, labels, choices, descriptions, visibility callbacks, and gameplay state are local declarations.
+- Compatible clients must register the same `modId), keys, types, and meanings.
+- Unknown option hashes are ignored by a client.
+- The host snapshot supports at most 256 synchronized mod-option values across all installed mods.
+- The wire identifies a value with a 32-bit hash of `modId.Key`. Collisions are not detected.
+- Duplicate registrations accumulate as rows while the first stored value for a composed key remains authoritative. Register once.
+- `Unregister(modId)` removes that id's tab, option declarations, values, and every other API registration.
+
+All original bool/enum records and registration signatures remain unchanged. Existing integrations continue to compile and run; numbers and visibility are additive API 1.1 features.
+
+---
+
+## Registration checklist
+
+- Use a stable reverse-DNS mod id.
+- Keep keys stable, simple, unique, and case-sensitive.
+- Register after Perfect Comms is confirmed present.
+- Register the tab once and every option once.
+- Keep `Visible` fast, deterministic, and local.
+- Treat host values as cooperative policy, not authentication.
 
 ---
 
 ## Next
 
-- **[Overlay Privacy](Mod-Integration-Overlay-Privacy)** — host-configurable visual privacy rules.
-- **[API Reference](Mod-Integration-API-Reference)** — every API 1.1 type, signature, fallback, and limitation.
-- **[Gate](Mod-Integration-Gate)** · **[Channels](Mod-Integration-Channels)** · **[Listener Origin](Mod-Integration-Listener-Origin)**
+- **[Gate](Mod-Integration-Gate)** - consume options in speaker/global policy.
+- **[Channels](Mod-Integration-Channels)** - use enum/numeric settings for directions and volume.
+- **[Examples](Mod-Integration-Examples)** - complete TOU-style declarations and callbacks.
+
+## Current status / limitations
+
+**Currently broken:** None of the documented API 1.1 primitives on this page.
+
+- Perfect Comms synchronizes these option values only. Your mod owns gameplay state, role UI, buttons/keybinds, and role RPCs.
+- Option snapshots and local callbacks coordinate cooperative clients; they are not hostile-client authentication or enforcement.

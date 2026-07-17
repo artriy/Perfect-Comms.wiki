@@ -2,71 +2,73 @@
 
 Supported namespace: `PerfectComms.Api` in `PerfectComms.dll`. Current API version: **1.1**.
 
-← Back to **[Mod Integration](Mod-Integration)**
+Back to **[Mod Integration](Mod-Integration)**
 
-Only the types below are the supported mod-integration surface. Public implementation types in `VoiceChatPlugin.VoiceChat` are internal architecture and are not part of this API contract.
+Only the types in `PerfectComms.Api` are the supported integration contract. Public implementation classes under `VoiceChatPlugin.VoiceChat` are not API.
 
 ---
 
-## `PerfectCommsApi`
+## Compatibility contract
+
+The completed API 1.1 preserves all original public enum values, positional record constructors, and registration signatures. Existing integrations can keep their source and binaries unchanged. New context properties are init-only additions; new behavior uses separately named methods instead of ambiguous delegate overloads.
+
+The legacy signatures remain:
 
 ```csharp
-public static class PerfectCommsApi
+RegisterVoiceRule(string, Func<VoiceRuleContext, VoiceRuleResult>);
+RegisterGlobalGate(string, VoicePhaseKind, Func<bool>, string);
+RegisterVoiceChannel(string, Func<VoiceRuleContext, VoiceChannelResult?>);
+RegisterListenerOrigin(string, Func<PlayerControl, VoiceListenerResult?>);
+RegisterListenerFilter(string, Func<PlayerControl, bool>);
+RegisterHostOption(string, VoiceHostOption);
+RegisterHostEnumOption(string, VoiceHostEnumOption);
+RegisterModTab(string, string);
+RegisterOverlayViewerRule(string, Func<VoiceOverlayViewerContext, VoiceOverlayViewerResult>);
+RegisterOverlaySpeakerRule(string, Func<VoiceOverlaySpeakerContext, VoiceOverlaySpeakerResult>);
+Unregister(string);
+```
+
+The completed runtime fixes behavior behind those calls: per-speaker muffle, Lobby/dead/global gate enforcement, multiple and receive-only channels, speaker-position Proximity fallback, and `LightRadius: -1` inheritance.
+
+---
+
+## Runtime version and capabilities
+
+```csharp
+public const string ApiVersion = "1.1";
+public const string PluginId = "com.edgetel.perfectcomms";
+
+public static string RuntimeApiVersion { get; }
+public static VoiceApiCapability Capabilities { get; }
+public static bool Supports(VoiceApiCapability capability);
+```
+
+`ApiVersion` is compiled into a consuming assembly and is not a runtime probe. `RuntimeApiVersion` is a property. `Supports` requires every requested flag and returns `false` for `None`.
+
+```csharp
+[Flags]
+public enum VoiceApiCapability
 {
-    public const string ApiVersion = "1.1";
-    public const string PluginId = "com.edgetel.perfectcomms";
-
-    public static void RegisterVoiceRule(
-        string modId,
-        Func<VoiceRuleContext, VoiceRuleResult> rule);
-
-    public static void RegisterGlobalGate(
-        string modId,
-        VoicePhaseKind phase,
-        Func<bool> isActive,
-        string reason);
-
-    public static void RegisterVoiceChannel(
-        string modId,
-        Func<VoiceRuleContext, VoiceChannelResult?> channel);
-
-    public static void RegisterListenerOrigin(
-        string modId,
-        Func<PlayerControl, VoiceListenerResult?> origin);
-
-    public static void RegisterListenerFilter(
-        string modId,
-        Func<PlayerControl, bool> shouldMuffle);
-
-    public static void RegisterHostOption(
-        string modId,
-        VoiceHostOption option);
-
-    public static void RegisterHostEnumOption(
-        string modId,
-        VoiceHostEnumOption option);
-
-    public static void RegisterModTab(string modId, string tabLabel);
-
-    public static void RegisterOverlayViewerRule(
-        string modId,
-        Func<VoiceOverlayViewerContext, VoiceOverlayViewerResult> rule);
-
-    public static void RegisterOverlaySpeakerRule(
-        string modId,
-        Func<VoiceOverlaySpeakerContext, VoiceOverlaySpeakerResult> rule);
-
-    public static void Unregister(string modId);
+    None = 0,
+    PerSpeakerMuffle = 1 << 0,
+    GlobalReceiveGate = 1 << 1,
+    DirectionalChannels = 1 << 2,
+    MultipleChannels = 1 << 3,
+    ContextualListeners = 1 << 4,
+    PairRouting = 1 << 5,
+    PlayerTraits = 1 << 6,
+    PhaseObservers = 1 << 7,
+    ConditionalHostOptions = 1 << 8,
+    NumericHostOptions = 1 << 9,
+    OverlayPrivacy = 1 << 10,
 }
 ```
 
-An empty `modId` or null callback/option is silently ignored. Other declarations are not validated. Registrations accumulate; only `RegisterModTab` deduplicates by exact, case-sensitive `modId`. `Unregister(modId)` removes every registration and option value for that id; there is no individual unregister method.
-
-`ApiVersion` is a C# compile-time constant, not a runtime capability probe: its value is embedded into a mod compiled against this DLL. State and test the minimum Perfect Comms version your integration requires, and keep optional API calls behind the soft-dependency boundary described in [Mod Integration](Mod-Integration).
+An older assembly may also contain the literal `"1.1"` without these members. A bridge supporting such builds must reflect for the property before entering code that references a new API type, or require a current Perfect Comms release.
 
 ---
 
-## Enums
+## Phases and common option access
 
 ```csharp
 public enum VoicePhaseKind
@@ -76,14 +78,25 @@ public enum VoicePhaseKind
     Meeting,
     Exile,
 }
+```
 
-public enum VoiceAudioShape
-{
-    Proximity,
-    Radio,
-    Muffle,
-}
+Callbacks receive the exact API phase. Meeting and Exile are distinct. Internal menu/lobby-like states map to `Lobby`; a phase observer reports API-level changes, not every internal scene transition. EndGame becomes a fresh global results-screen call: no per-player callback can be re-resolved after player objects disappear, so retained task/meeting mute, muffle, channel, and pair state is not reapplied.
 
+Where present, these delegates take a bare key and scope it to the callback's registered `modId`:
+
+```csharp
+Func<string, bool> GetOption;
+Func<string, int> GetEnumOption;
+Func<string, float> GetNumberOption;
+```
+
+Missing values return `false`, `0`, and `0f`.
+
+---
+
+## Speaker rules and global gates
+
+```csharp
 public enum VoiceVerdict
 {
     Pass,
@@ -91,43 +104,17 @@ public enum VoiceVerdict
     Muffle,
 }
 
-public enum VoiceListenerMode
-{
-    Replace,
-    Additive,
-}
-
-public enum VoiceOverlayViewerVerdict
-{
-    Pass,
-    DimAll,
-    HideAll,
-}
-
-public enum VoiceOverlaySpeakerVerdict
-{
-    Pass,
-    Alias,
-    HideSource,
-    HideAll,
-}
-```
-
-`VoiceVerdict.Muffle` remains present for binary compatibility but its per-speaker filter is not applied by API 1.1 routing. See [Known API 1.1 limitations](#known-api-11-limitations).
-
----
-
-## Rule context and result
-
-```csharp
 public sealed record VoiceRuleContext(
     PlayerControl Player,
     VoicePhaseKind Phase,
     bool IsLocal,
     bool IsDead)
 {
+    public PlayerControl? LocalPlayer { get; init; }
+    public bool LocalIsDead { get; init; }
     public Func<string, bool> GetOption { get; init; }
     public Func<string, int> GetEnumOption { get; init; }
+    public Func<string, float> GetNumberOption { get; init; }
 }
 
 public sealed record VoiceRuleResult(VoiceVerdict Verdict, string Reason)
@@ -138,65 +125,241 @@ public sealed record VoiceRuleResult(VoiceVerdict Verdict, string Reason)
 }
 ```
 
-`GetOption("Key")` and `GetEnumOption("Key")` read the value registered as `modId.Key`, where `modId` is the id used for this callback. Missing bools return `false`; missing enums return `0`.
+`Player` is the speaker being resolved. `LocalPlayer` is this client's listener when available. `IsDead` and `LocalIsDead` include contributed `VoiceDead`/`Spectator` traits for normal rule evaluation.
 
-Use `Pass` for no opinion. `Mute(null)` uses `"Muted"`; `Muffle(null)` uses `"Muffled"`. A callback returning null is treated as `Pass` even though its declared result is non-nullable.
+`Mute` silences the speaker in Lobby, Tasks, Meeting, and Exile, including voice-dead routes, and blocks the local transmit path when the local player is affected. `Muffle` keeps only that speaker audible through the low-pass filter. `Mute` wins over `Muffle`; otherwise muffle is sticky. Null or throwing rules become `Pass`.
 
-Current gate composition is: the first `Mute` stops evaluation and wins; if nothing mutes, the first `Muffle` verdict is retained. Because API 1.1 does not consume that retained per-speaker muffle flag, working integrations should currently return only `Pass` or `Mute`.
+```csharp
+public sealed record VoiceGlobalGateContext(
+    PlayerControl? LocalPlayer,
+    VoicePhaseKind Phase,
+    bool LocalIsDead)
+{
+    public Func<string, bool> GetOption { get; init; }
+    public Func<string, int> GetEnumOption { get; init; }
+    public Func<string, float> GetNumberOption { get; init; }
+}
+
+public static void RegisterGlobalGate(
+    string modId,
+    VoicePhaseKind phase,
+    Func<bool> isActive,
+    string reason);
+
+public static void RegisterContextualGlobalGate(
+    string modId,
+    VoicePhaseKind phase,
+    Func<VoiceGlobalGateContext, bool> isActive,
+    string reason);
+```
+
+Both forms are phase-exact and receiver-enforced as well as transmit-enforced. The contextual form can read options and local listener state. A throwing predicate is inactive.
+
+See **[Gate](Mod-Integration-Gate)**.
 
 ---
 
-## Channel result
+## Player traits
 
 ```csharp
+[Flags]
+public enum VoicePlayerTraits
+{
+    None = 0,
+    ImpostorVoice = 1 << 0,
+    VoiceDead = 1 << 1,
+    Spectator = 1 << 2,
+}
+
+public static void RegisterVoicePlayerTraits(
+    string modId,
+    Func<VoiceRuleContext, VoicePlayerTraits> traits);
+```
+
+Traits compose by bitwise OR across registrations and cannot remove a base classification. `Spectator` implies `VoiceDead`. Unknown bits and throwing callbacks are ignored. `ImpostorVoice` contributes the same vent, ghost-hearing, Team Radio, and viewer classification used by built-in impostor voice. Trait callbacks receive the player's base dead state; subsequent rules receive the effective voice-dead state.
+
+---
+
+## Listener-speaker pair rules
+
+```csharp
+public enum VoicePairVerdict
+{
+    Pass,
+    Mute,
+    Muffle,
+    Route,
+}
+
+public enum VoicePairRouteShape
+{
+    Proximity,
+    Radio,
+    Ghost,
+}
+
+public sealed record VoicePairContext(
+    PlayerControl Listener,
+    PlayerControl Speaker,
+    VoicePhaseKind Phase,
+    bool ListenerIsDead,
+    bool SpeakerIsDead)
+{
+    public Func<string, bool> GetOption { get; init; }
+    public Func<string, int> GetEnumOption { get; init; }
+    public Func<string, float> GetNumberOption { get; init; }
+}
+
+public sealed record VoicePairResult(VoicePairVerdict Verdict, string Reason)
+{
+    public VoicePairRouteShape Shape { get; init; }
+    public float Volume { get; init; }
+    public Vector2? SpeakerOrigin { get; init; }
+    public Vector2? ListenerOrigin { get; init; }
+
+    public static readonly VoicePairResult Pass;
+    public static VoicePairResult Mute(string reason);
+    public static VoicePairResult Muffle(string reason);
+    public static VoicePairResult Route(
+        VoicePairRouteShape shape,
+        float volume = 1f,
+        Vector2? speakerOrigin = null,
+        Vector2? listenerOrigin = null,
+        string reason = "Mod Route");
+}
+
+public static void RegisterVoicePairRule(
+    string modId,
+    Func<VoicePairContext, VoicePairResult> rule);
+```
+
+The listener is always local. Pair `Mute` wins immediately. Pair `Muffle` is retained and applies to whichever route is otherwise selected. The first valid `Route` wins, but later rules are still inspected for restrictive mute/muffle results.
+
+`Radio` is flat. `Proximity` and `Ghost` use normal host distance/falloff and pan. Omitted `SpeakerOrigin` and `ListenerOrigin` use the resolved speaker and listener positions. Volume is clamped to `0..1`. Invalid shape, non-finite volume/origins, null, and exceptions are neutral.
+
+An explicit pair route replaces ordinary routing for that pair. Speaker/global mutes and Tasks `OnlyMeetingOrLobby` remain authoritative. In Tasks, the pair route runs before `OnlyGhostsCanTalk` and Comms-sabotage blocking to support Medium-style exceptions; in Meeting/Exile those host restrictions run first. Channels stay below those restrictions.
+
+See **[Channels](Mod-Integration-Channels#listener-speaker-pair-rules)**.
+
+---
+
+## Channels
+
+```csharp
+public enum VoiceAudioShape
+{
+    Proximity,
+    Radio,
+    Muffle,
+}
+
 public sealed record VoiceChannelResult(
     string Key,
     bool TwoWay = true,
     VoiceAudioShape Shape = VoiceAudioShape.Radio,
     float Volume = 1f,
     Vector2? Origin = null);
+
+public static void RegisterVoiceChannel(
+    string modId,
+    Func<VoiceRuleContext, VoiceChannelResult?> channel);
 ```
 
-- `Key` must be non-empty. It is scoped to the registering `modId`.
-- `Volume` is clamped to `0f..1f`.
-- `Radio` is flat audio; `Muffle` is flat low-pass audio.
-- `Proximity` is spatial only with an explicit `Origin` and a task-phase listener position. Without either, it falls back to flat audio; meetings are flat.
-- Keep `TwoWay: true`. `TwoWay: false` is not a supported one-way-channel mechanism in API 1.1.
+Every non-null result with a non-empty key is retained, so one player can hold several memberships from several callbacks. Keys are scoped internally to the registering `modId`; the encoding is not part of the public contract. When several shared memberships produce routes, the loudest valid route is used.
 
-The first accepted channel membership for a player wins. Within one mod, callbacks are checked in registration order. Return `null`, not an empty-key result, when not applicable. See **[Channels](Mod-Integration-Channels)**.
+For a local listener to hear a target, both need the same namespaced key and the target membership must have `TwoWay: true`. A `false` membership is receive-only: it can hear a transmitting member but cannot be heard back through that membership. The target membership supplies shape, volume, and origin.
+
+`Radio` and `Muffle` are flat. `Proximity` uses the target's `Origin` when finite and otherwise the target's resolved body position. It spatializes in Lobby, Tasks, Meeting, and Exile whenever a listener position is available. Volume is clamped; an invalid shape falls back to Radio, and a non-finite origin falls back to the speaker.
+
+See **[Channels](Mod-Integration-Channels)**.
 
 ---
 
-## Listener origin and filter
+## Listener origin, filter, and phase observer
 
 ```csharp
+public enum VoiceListenerMode
+{
+    Replace,
+    Additive,
+}
+
 public sealed record VoiceListenerResult(
     Vector2 Origin,
     float LightRadius,
     VoiceListenerMode Mode);
 
-// Present in the assembly, but orphaned and unsupported in API 1.1.
-public sealed record VoiceListenerFilterResult(bool Muffle);
-```
-
-Listener origin is local-player and task-phase only. The first non-null result wins, and built-in control hearing takes precedence. `Replace` hears from the override origin; `Additive` evaluates body and override origin and keeps the more audible result per speaker.
-
-Supply the desired sight radius explicitly. `LightRadius <= 0` disables vision-radius limiting at the override origin and does not inherit the player's radius.
-
-`RegisterListenerOrigin` and `RegisterListenerFilter` receive only `PlayerControl`; they have no host-option accessors. The working listener-filter signature returns `bool`: any `true` muffles all audible incoming routes for the local listener. Do not instantiate `VoiceListenerFilterResult`. See **[Listener Origin & Filter](Mod-Integration-Listener-Origin)**.
-
----
-
-## Overlay privacy
-
-```csharp
-public sealed record VoiceOverlayViewerContext(
-    PlayerControl Viewer,
+public sealed record VoiceListenerContext(
+    PlayerControl Listener,
     VoicePhaseKind Phase,
     bool IsDead)
 {
     public Func<string, bool> GetOption { get; init; }
     public Func<string, int> GetEnumOption { get; init; }
+    public Func<string, float> GetNumberOption { get; init; }
+}
+
+public sealed record VoiceListenerFilterResult(bool Muffle);
+```
+
+```csharp
+public static void RegisterListenerOrigin(
+    string modId,
+    Func<PlayerControl, VoiceListenerResult?> origin);
+
+public static void RegisterContextualListenerOrigin(
+    string modId,
+    Func<VoiceListenerContext, VoiceListenerResult?> origin);
+
+public static void RegisterListenerFilter(
+    string modId,
+    Func<PlayerControl, bool> shouldMuffle);
+
+public static void RegisterContextualListenerFilter(
+    string modId,
+    Func<VoiceListenerContext, VoiceListenerFilterResult> filter);
+```
+
+Legacy and contextual origins share one registration order; the first finite, non-null origin wins. An enabled built-in Parasite/Puppeteer control-hearing origin takes precedence. `Replace` hears only from the override during Tasks; `Additive` compares body and override routes and keeps the louder result per speaker.
+
+Any negative `LightRadius`, including `-1`, inherits the local resolved light radius. `0` disables vision-radius limiting at the override. A positive value supplies an explicit radius; non-finite values normalize to inheritance.
+
+Legacy and contextual filters also share one list. Any `true`/`Muffle` result muffles all audible incoming audio for the local listener. Failures are neutral.
+
+```csharp
+public sealed record VoicePhaseChangedContext(
+    VoicePhaseKind PreviousPhase,
+    VoicePhaseKind Phase,
+    PlayerControl? LocalPlayer)
+{
+    public Func<string, bool> GetOption { get; init; }
+    public Func<string, int> GetEnumOption { get; init; }
+    public Func<string, float> GetNumberOption { get; init; }
+}
+
+public static void RegisterVoicePhaseObserver(
+    string modId,
+    Action<VoicePhaseChangedContext> observer);
+```
+
+The first observed phase initializes the tracker without firing. Later API phase changes fire once before the new phase's player callbacks. Observer exceptions are ignored.
+
+See **[Listener Origin & Filter](Mod-Integration-Listener-Origin)**.
+
+---
+
+## Overlay privacy
+
+Viewer and speaker contexts expose all three option accessors. Viewer results compose `HideAll > DimAll > Pass`. Speaker results compose `HideAll > HideSource > Alias > Pass`; conflicting, missing, sentinel, or unsafe aliases become `HideSource`.
+
+Viewer exceptions fail to `HideAll`; speaker exceptions fail to `HideSource`. Overlay rules affect identity-bearing Perfect Comms UI only, not audio or transmission.
+
+```csharp
+public enum VoiceOverlayViewerVerdict
+{
+    Pass,
+    DimAll,
+    HideAll,
 }
 
 public readonly record struct VoiceOverlayViewerResult(
@@ -207,15 +370,12 @@ public readonly record struct VoiceOverlayViewerResult(
     public static readonly VoiceOverlayViewerResult HideAll;
 }
 
-public sealed record VoiceOverlaySpeakerContext(
-    PlayerControl Viewer,
-    PlayerControl Speaker,
-    VoicePhaseKind Phase,
-    bool ViewerIsDead,
-    bool SpeakerIsDead)
+public enum VoiceOverlaySpeakerVerdict
 {
-    public Func<string, bool> GetOption { get; init; }
-    public Func<string, int> GetEnumOption { get; init; }
+    Pass,
+    Alias,
+    HideSource,
+    HideAll,
 }
 
 public readonly record struct VoiceOverlaySpeakerResult(
@@ -227,23 +387,49 @@ public readonly record struct VoiceOverlaySpeakerResult(
     public static readonly VoiceOverlaySpeakerResult HideAll;
     public static VoiceOverlaySpeakerResult Alias(byte targetPlayerId);
 }
+
+public sealed record VoiceOverlayViewerContext(
+    PlayerControl Viewer,
+    VoicePhaseKind Phase,
+    bool IsDead)
+{
+    public Func<string, bool> GetOption { get; init; }
+    public Func<string, int> GetEnumOption { get; init; }
+    public Func<string, float> GetNumberOption { get; init; }
+}
+
+public sealed record VoiceOverlaySpeakerContext(
+    PlayerControl Viewer,
+    PlayerControl Speaker,
+    VoicePhaseKind Phase,
+    bool ViewerIsDead,
+    bool SpeakerIsDead)
+{
+    public Func<string, bool> GetOption { get; init; }
+    public Func<string, int> GetEnumOption { get; init; }
+    public Func<string, float> GetNumberOption { get; init; }
+}
+
+public static void RegisterOverlayViewerRule(
+    string modId,
+    Func<VoiceOverlayViewerContext, VoiceOverlayViewerResult> rule);
+
+public static void RegisterOverlaySpeakerRule(
+    string modId,
+    Func<VoiceOverlaySpeakerContext, VoiceOverlaySpeakerResult> rule);
 ```
 
-Viewer results compose as `HideAll > DimAll > Pass`. Speaker results compose as `HideAll > HideSource > Alias > Pass`; conflicting, missing, sentinel, or unsafe aliases fail to `HideSource`. Viewer exceptions fail to `HideAll`; speaker exceptions fail to `HideSource`.
-
-Overlay privacy changes identity-bearing Perfect Comms UI only. It does not mute audio, change routing, or alter transmission. See **[Overlay Privacy](Mod-Integration-Overlay-Privacy)**.
+See **[Overlay Privacy](Mod-Integration-Overlay-Privacy)** for the exact result records and safe-alias rules.
 
 ---
 
 ## Host options and tabs
 
 ```csharp
-public sealed record VoiceHostOption(
-    string Key,
-    string Label,
-    bool Default)
+public sealed record VoiceHostOption(string Key, string Label, bool Default)
 {
-    public string Description { get; init; } = "";
+    public string Description { get; init; }
+    public Func<VoiceHostOptionContext, bool>? Visible { get; init; }
 }
 
 public sealed record VoiceHostEnumOption(
@@ -252,43 +438,79 @@ public sealed record VoiceHostEnumOption(
     int Default,
     string[] Choices)
 {
-    public string Description { get; init; } = "";
+    public string Description { get; init; }
+    public Func<VoiceHostOptionContext, bool>? Visible { get; init; }
+}
+
+public sealed record VoiceHostNumberOption(
+    string Key,
+    string Label,
+    float Default,
+    float Min,
+    float Max,
+    float Step,
+    string Format = "0.0")
+{
+    public string Description { get; init; }
+    public Func<VoiceHostOptionContext, bool>? Visible { get; init; }
+}
+
+public sealed record VoiceHostOptionContext
+{
+    public Func<string, bool> GetOption { get; init; }
+    public Func<string, int> GetEnumOption { get; init; }
+    public Func<string, float> GetNumberOption { get; init; }
 }
 ```
 
-The caller must provide unique, non-empty, case-sensitive keys; nonempty enum choices; and an in-range enum default. `Description` supplies the in-game help text. Register one tab per mod id for options to render. Toggles render first, then enums, preserving registration order within each group.
+`VoiceHostOptionContext` exposes the three scoped accessors. A visibility callback exception shows the row rather than hiding it.
 
-Values are session-local and reset to registered defaults after restart. At most 256 mod options across all installed mods fit in one host-settings snapshot. Values use a 32-bit hash of `modId.Key`; collisions are possible and not detected. Host-object matching is for lobby compatibility, not hostile-client authentication. See **[Host Options & Tabs](Mod-Integration-Host-Options)**.
+Every option key must be non-empty and unique across bool, enum, and number options for that exact `modId`. Enum choices must be non-empty; enum defaults, local changes, and received values clamp to the declared choices. Numeric declarations require finite bounds/default/step, `Max >= Min`, and `Step > 0`; invalid declarations are ignored. Numeric values clamp to the range and round to the nearest step relative to `Min`, and an invalid display format falls back to `0.0`.
+
+```csharp
+public static void RegisterHostOption(string modId, VoiceHostOption option);
+public static void RegisterHostEnumOption(string modId, VoiceHostEnumOption option);
+public static void RegisterHostNumberOption(string modId, VoiceHostNumberOption option);
+public static void RegisterModTab(string modId, string tabLabel);
+```
+
+One exact mod id gets one tab; its first label wins. Rows render toggles, then enums, then numbers, preserving registration order inside each group. Values are session-local defaults/host snapshots, not BepInEx config.
+
+The snapshot holds at most 256 mod-option values and identifies each scoped key/type with a 32-bit wire hash (numbers use a separate type salt); unknown hashes are ignored and collisions are not detected.
+
+See **[Host Options & Tabs](Mod-Integration-Host-Options)**.
 
 ---
 
-## Callback cadence, failures, and networking
+## Registration, cadence, and failures
 
-Do not rely on an exact callback frequency. Rule, channel, and listener-origin callbacks run on voice snapshot cadence, roughly 20 times per second per applicable player. Listener-filter and overlay callbacks can run once per rendered frame. Keep every callback cheap, allocation-light, and throw-free.
+An empty `modId` or null registration callback/option is ignored. Host options receive the validation above and the inventory is capped at 256 synced values. Registrations accumulate; only the exact mod tab is deduplicated.
 
-| Callback | Neutral/failure result |
+`Unregister(modId)` removes that id's rules, traits, pair rules, channels, listener callbacks, observers, overlay rules, gates, tab, option declarations, and option values. There is no individual unregister method.
+
+The callback collection currently being evaluated is snapshotted. A callback may register or unregister safely without invalidating that pass; a new callback in the same collection begins on its next evaluation. Do normal cross-primitive registration outside callbacks rather than depending on same-frame timing between rules, gates, channels, and listeners.
+
+| Callback | Failure result |
 | :--- | :--- |
-| Voice rule | `Pass` |
-| Global gate predicate | `false` |
-| Channel resolver | `null` |
+| Speaker rule | `Pass` |
+| Global gate | inactive |
+| Player traits | `None` |
+| Pair rule | `Pass` |
+| Channel | `null` |
 | Listener origin | `null` |
-| Listener filter | `false` |
-| Overlay viewer rule | `HideAll` (fail-private) |
-| Overlay speaker rule | `HideSource` (fail-private) |
+| Listener filter | not muffled |
+| Phase observer | ignored exception |
+| Option visibility | visible |
+| Overlay viewer | `HideAll` |
+| Overlay speaker | `HideSource` |
 
-Perfect Comms synchronizes host-option values only. It does not network your role, effect, channel-membership, alias, or listener state. The integrating mod must already make the state used by callbacks available and consistent on the clients that need it.
-
-Avoid relying on cross-mod evaluation order. Within one mod id, duplicate callback registrations run in registration order and duplicate option registrations produce duplicate rows. Register once and call `Unregister(modId)` on unload.
+Audio callbacks run at snapshot cadence, roughly 20 times per second per applicable player. Listener filters and overlay rules may run once per rendered frame. Do not rely on an exact cadence.
 
 ---
 
-## Known API 1.1 limitations
+## Current status / limitations
 
-- **Per-speaker gate muffle is not wired:** `VoiceVerdict.Muffle` and `VoiceRuleResult.Muffle(...)` are public but do not currently apply a speaker filter. Use `VoiceAudioShape.Muffle` for channel audio or `RegisterListenerFilter` for listener-wide incoming muffle.
-- **Gate mute has a phase/life-state boundary:** API 1.1 enforces `VoiceRuleResult.Mute(...)` for living speakers in Tasks, Meeting, and Exile. Do not rely on it to mute Lobby voice or dead speakers.
-- **One-way channels are unsupported:** `VoiceChannelResult.TwoWay` remains public, but `TwoWay: false` does not reliably create a directional route. Keep it `true`.
-- **Proximity channels need both spatial inputs:** `VoiceAudioShape.Proximity` spatializes only with an explicit `Origin` and a task-phase listener position. Without either input, including in meetings, the channel is heard at flat volume.
-- **`VoiceListenerFilterResult` is orphaned:** the type is public but no API 1.1 registration consumes it. Use `RegisterListenerFilter(string, Func<PlayerControl, bool>)`.
-- **Listener radius is explicit:** `LightRadius <= 0` disables radius limiting; it does not inherit a player radius.
+**Currently broken:** None of the documented API 1.1 primitives on this page.
 
-These members remain visible in the signatures for compatibility; the working alternatives above are the supported API 1.1 paths.
+- Perfect Comms synchronizes registered host-option values, not your role/modifier state, targets, pairings, lifecycle history, custom radio hold state, temporary permissions, buttons, keybinds, or role RPCs. The integrating mod owns gameplay state, UI, and netcode.
+- Host-option snapshots and local callback evaluation coordinate cooperative clients. They are not hostile-client authentication or enforcement.

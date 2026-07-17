@@ -1,50 +1,50 @@
-# Gate: Mute
+# Gate, Muffle & Player Traits
 
-The Gate primitive can silence a living player's voice in Tasks, Meeting, or Exile. It covers role behaviors such as "mute this player while a modifier is active" and "mute living speakers while a system effect is active."
-
-API 1.1 exposes a per-speaker `Muffle` verdict, but does not currently route that verdict to an audible filter. Use one of the [working muffle alternatives](#working-muffle-alternatives) instead.
+Use a speaker rule when a role or effect should change everything one player transmits. Use a global gate when a synchronized condition should silence every speaker in one API phase. Both are enforced in Lobby, Tasks, Meeting, and Exile, including voice-dead players.
 
 Back to **[Mod Integration](Mod-Integration)**
 
 ---
 
-## Per-player rule
-
-Register a cheap callback that is evaluated for each player at voice-snapshot cadence, about 20 times per second:
+## Per-speaker rules
 
 ```csharp
 PerfectCommsApi.RegisterVoiceRule("com.me.mymod", ctx =>
 {
-    // Gate mute is currently enforced only for living speakers in
-    // Tasks, Meeting, and Exile.
-    if (ctx.IsDead)
-        return VoiceRuleResult.Pass;
-
     if (ctx.Phase == VoicePhaseKind.Meeting &&
+        ctx.GetOption("MuteGagged") &&
         MyRoles.IsGagged(ctx.Player))
     {
         return VoiceRuleResult.Mute("Gagged");
+    }
+
+    if (ctx.Phase == VoicePhaseKind.Tasks &&
+        MyRoles.IsVoiceScrambled(ctx.Player))
+    {
+        return VoiceRuleResult.Muffle("Scrambled");
     }
 
     return VoiceRuleResult.Pass;
 });
 ```
 
-### Verdicts and precedence
+`VoiceRuleContext` contains the speaker, exact API phase, `IsLocal`, and effective `IsDead`. It also exposes `LocalPlayer`, `LocalIsDead`, and bare-key `GetOption`, `GetEnumOption`, and `GetNumberOption` accessors scoped to the registration's `modId`.
 
-| Verdict | API 1.1 behavior |
+| Result | Effect |
 | :--- | :--- |
-| `VoiceRuleResult.Mute(reason)` | The living speaker is silenced in a supported phase. The reason is available to the local transmit-block status. |
-| `VoiceRuleResult.Pass` | No opinion; built-in rules and other integrations continue to decide. |
-| `VoiceRuleResult.Muffle(reason)` | Recorded, but its per-speaker low-pass effect is not currently routed. Do not depend on it. |
+| `VoiceRuleResult.Pass` | No opinion. Built-in policy and other integrations still apply. |
+| `VoiceRuleResult.Muffle(reason)` | Keep the selected route but apply the per-speaker low-pass effect. |
+| `VoiceRuleResult.Mute(reason)` | Silence the speaker for the local transmit path and every local receive route. |
 
-Rules are evaluated in registration order. A `Muffle` result does not stop evaluation, and any later `Mute` overrides it. The first `Mute` encountered ends rule evaluation and supplies the mute reason. Return `Pass` whenever your role does not apply.
+Rules run in registration order. Muffle is sticky and a later mute can still win. The first mute fixes the effective mute reason, but remaining callbacks are still invoked so an unchanged legacy integration can refresh phase/option state regardless of another mod's result. Later results cannot relax or rename that mute. Return `Pass` whenever your integration has no opinion.
+
+External speaker restrictions are applied again after route selection. A channel, pair route, built-in team route, or ghost route does not bypass a speaker mute.
 
 ---
 
-## Global gate
+## Global gates
 
-For a synchronized effect that mutes every living speaker in one supported phase, register a phase-scoped global gate:
+The original phase gate remains valid:
 
 ```csharp
 PerfectCommsApi.RegisterGlobalGate(
@@ -54,106 +54,94 @@ PerfectCommsApi.RegisterGlobalGate(
     "Jammed");
 ```
 
-The predicate is called as voice state is evaluated, so keep it cheap and throw-free. Register separate gates for each phase you support:
+Use the contextual form when the gate depends on the local listener or a host option:
 
 ```csharp
-PerfectCommsApi.RegisterGlobalGate(
+PerfectCommsApi.RegisterContextualGlobalGate(
     "com.me.mymod",
-    VoicePhaseKind.Meeting,
-    () => MySystems.IsJamActive,
-    "Jammed");
-
-PerfectCommsApi.RegisterGlobalGate(
-    "com.me.mymod",
-    VoicePhaseKind.Exile,
-    () => MySystems.IsJamActive,
+    VoicePhaseKind.Tasks,
+    ctx => ctx.GetOption("EnableCommsJam") &&
+           MySystems.IsJamActiveFor(ctx.LocalPlayer),
     "Jammed");
 ```
 
-Registering a Meeting gate does not also register an Exile gate; they are distinct API phase values.
+`VoiceGlobalGateContext` contains `LocalPlayer`, the exact phase, `LocalIsDead`, and all three option accessors. Register each phase separately; Meeting and Exile are distinct.
+
+A true global gate is receiver-enforced for every resolved player state and also blocks the matching local transmit path. This makes a synchronized lobby-wide effect consistent for living, voice-dead, and spectator listeners on cooperative clients.
 
 ---
 
-## Runtime boundaries
+## Player traits
 
-- **Supported speakers and phases:** Gate mute is enforced for living speakers in Tasks, Meeting, and Exile.
-- **Unsupported boundaries:** Gate mute is not enforced in Lobby or for dead speakers, even though callbacks can observe those context values.
-- **The local microphone is gated too:** when a supported rule mutes the living local player, Perfect Comms blocks their transmit path.
-- **Audio failures are neutral:** a throwing global predicate is treated as inactive; a throwing per-player rule is treated as `Pass`. The rest of the voice frame continues.
-- **Evaluation is local, not synchronization:** clients agree only when your mod has already synchronized the relevant role/effect state and each client runs compatible integration code.
-- **Built-in rules still apply:** `Pass` never bypasses Perfect Comms' normal routing or another mod's restriction.
-
----
-
-## Working muffle alternatives
-
-### Muffle everything the local listener hears
-
-`RegisterListenerFilter` applies the working listener low-pass filter to all incoming audio for the local player:
+Traits let an external role participate in Perfect Comms' voice classification without pretending to be a built-in role:
 
 ```csharp
-PerfectCommsApi.RegisterListenerFilter("com.me.mymod", local =>
-    MyRoles.ShouldHearMuffledAudio(local));
+PerfectCommsApi.RegisterVoicePlayerTraits("com.me.mymod", ctx =>
+{
+    VoicePlayerTraits traits = VoicePlayerTraits.None;
+
+    if (MyRoles.IsCrewpostor(ctx.Player))
+        traits |= VoicePlayerTraits.ImpostorVoice;
+
+    if (MyRoles.IsSpirit(ctx.Player))
+        traits |= VoicePlayerTraits.VoiceDead;
+
+    if (MyRoles.IsSpectator(ctx.Player))
+        traits |= VoicePlayerTraits.Spectator;
+
+    return traits;
+});
 ```
 
-This is listener-wide, not per-speaker. The callback receives only the local `PlayerControl`, so it cannot read host options through a `VoiceRuleContext`.
+| Trait | Effect |
+| :--- | :--- |
+| `ImpostorVoice` | Uses impostor-equivalent vent, ghost-hearing, team-radio, and viewer classification. |
+| `VoiceDead` | Treats the player as dead for voice policy even when the game object is alive. |
+| `Spectator` | Marks spectator voice and also implies `VoiceDead`. |
 
-### Muffle a matching private channel
-
-A custom channel can use the working channel filter:
-
-```csharp
-return new VoiceChannelResult(
-    "cursed-radio",
-    TwoWay: true,
-    Shape: VoiceAudioShape.Muffle);
-```
-
-Only players who resolve the same namespaced channel key receive that route. See **[Channels](Mod-Integration-Channels)** for membership and routing rules.
+Traits compose by bitwise OR across registrations. They can add classification but cannot remove base game classification. Unknown bits and callback exceptions are ignored. The trait callback sees base dead state; later speaker, channel, and pair callbacks see the effective voice-dead state.
 
 ---
 
-## Patterns
+## Context and phase behavior
 
-**Mute a living player during Tasks while a modifier is present:**
+- Lobby, Tasks, Meeting, and Exile are all enforceable API phases.
+- `ctx.Player` is the speaker being evaluated; `ctx.LocalPlayer` is the local listener when available.
+- Audio callbacks run locally at voice-snapshot cadence, roughly 20 times per second per applicable player. Keep them deterministic and cheap.
+- A throwing speaker rule is `Pass`; a throwing global predicate is inactive; a throwing trait callback contributes `None`.
+- Built-in restrictions still apply. `Pass` never grants an exemption.
+- Perfect Comms does not network the role/effect state read by these callbacks.
+
+---
+
+## Common patterns
+
+**Host-configured numeric threshold:**
 
 ```csharp
 PerfectCommsApi.RegisterVoiceRule("com.me.mymod", ctx =>
     ctx.Phase == VoicePhaseKind.Tasks &&
-    !ctx.IsDead &&
-    ctx.Player.GetModifier<SilencedModifier>() != null
-        ? VoiceRuleResult.Mute("Silenced")
+    ctx.GetOption("EnableWeakSignal") &&
+    MyRoles.SignalStrength(ctx.Player) < ctx.GetNumberOption("MinimumSignal")
+        ? VoiceRuleResult.Muffle("Weak signal")
         : VoiceRuleResult.Pass);
 ```
 
-**Mute only the living local player during a Meeting:**
+**Persistent next-round state:** record the affected player ids in your mod's synchronized state, update/clear that state from a phase observer, and let a Tasks speaker rule read it. A phase observer is a lifecycle hook, not state synchronization.
 
-```csharp
-PerfectCommsApi.RegisterVoiceRule("com.me.mymod", ctx =>
-    ctx.Phase == VoicePhaseKind.Meeting &&
-    ctx.IsLocal &&
-    !ctx.IsDead &&
-    MyState.SelfMuted
-        ? VoiceRuleResult.Mute("Muted")
-        : VoiceRuleResult.Pass);
-```
-
-**Gate behind a host option** (see [Host Options](Mod-Integration-Host-Options)):
-
-```csharp
-PerfectCommsApi.RegisterVoiceRule("com.me.mymod", ctx =>
-    ctx.Phase == VoicePhaseKind.Meeting &&
-    !ctx.IsDead &&
-    ctx.GetOption("MuteSilenced") &&
-    MyRoles.IsSilenced(ctx.Player)
-        ? VoiceRuleResult.Mute("Silenced")
-        : VoiceRuleResult.Pass);
-```
+**Authoritative private restriction:** use a speaker rule or global gate when a mute must survive every possible route. Pair rules are best for listener-specific privacy and routing.
 
 ---
 
 ## Next
 
-- **[Examples](Mod-Integration-Examples)** - complete Gate recipes with coherent setup.
-- **[Channels](Mod-Integration-Channels)** - working two-way private routes and channel muffle.
-- **[Host Options & Tabs](Mod-Integration-Host-Options)** - make a rule host-configurable.
+- **[Channels](Mod-Integration-Channels)** - multiple memberships, receive-only endpoints, and pair routing.
+- **[Listener Origin & Filter](Mod-Integration-Listener-Origin)** - remote hearing points and listener-wide muffle.
+- **[Examples](Mod-Integration-Examples)** - role recipes and the full TOU-Mira parity matrix.
+
+## Current status / limitations
+
+**Currently broken:** None of the documented API 1.1 primitives on this page.
+
+- Perfect Comms synchronizes registered host-option values only. Your mod owns gameplay state, UI, custom input, role RPCs, pairings, targets, and lifecycle bookkeeping.
+- Host snapshots and callbacks coordinate cooperative clients; they are not hostile-client authentication or enforcement.

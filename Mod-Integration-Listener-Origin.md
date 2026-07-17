@@ -1,64 +1,82 @@
-# Listener Origin & Filter
+# Listener Origin, Filter & Phase Observer
 
-Listener origin changes **where the local player hears task-phase spatial audio from**. Listener filter changes **how the local player hears all incoming audio** by applying a muffle filter.
+Listener origin changes where the local player hears task-world spatial audio from. Listener filters muffle all audible incoming Perfect Comms audio for the local player. Contextual API 1.1 forms add phase and host-option access without removing the original delegates.
 
-← Back to **[Mod Integration](Mod-Integration)**
+Back to **[Mod Integration](Mod-Integration)**
 
 ---
 
-## Listener origin
-
-Register a callback for the local `PlayerControl`. Return an origin override while the effect is active, or `null` for normal hearing:
+## Contextual listener origin
 
 ```csharp
-PerfectCommsApi.RegisterListenerOrigin("com.me.mymod", local =>
+PerfectCommsApi.RegisterContextualListenerOrigin("com.me.mymod", ctx =>
 {
-    if (MyRoles.IsSpiritWalking(local) &&
-        MyRoles.SpiritTarget(local) is PlayerControl ghost)
+    if (ctx.Phase != VoicePhaseKind.Tasks ||
+        !ctx.GetOption("SpiritHearing") ||
+        MyRoles.SpiritPosition(ctx.Listener) is not Vector2 spirit)
     {
-        return new VoiceListenerResult(
-            (Vector2)ghost.transform.position,
-            LightRadius: MyRoles.SpiritLightRadius(local),
-            Mode: VoiceListenerMode.Additive);
+        return null;
     }
 
-    return null;
+    return new VoiceListenerResult(
+        Origin: spirit,
+        LightRadius: -1f,
+        Mode: VoiceListenerMode.Additive);
 });
 ```
 
-The callback is evaluated only for the local player. The first non-null origin wins; later origin callbacks are not consulted for that snapshot. A throwing callback is treated as `null`.
+`VoiceListenerContext` contains the local `Listener`, exact API phase, effective `IsDead`, and `GetOption`, `GetEnumOption`, and `GetNumberOption`.
 
-### `VoiceListenerResult`
+The original signature remains supported unchanged:
 
 ```csharp
-new VoiceListenerResult(
-    Origin,        // Vector2 task-world position
-    LightRadius,   // radius used for sight-limited hearing at Origin
-    Mode);         // Replace or Additive
+PerfectCommsApi.RegisterListenerOrigin(Mod, local =>
+    MyRoles.ControlledTarget(local) is PlayerControl target
+        ? new VoiceListenerResult(
+            (Vector2)target.transform.position,
+            -1f,
+            VoiceListenerMode.Replace)
+        : null);
 ```
 
-| Mode | Current behavior |
-| :--- | :--- |
-| `Replace` | Task-phase hearing is calculated entirely from `Origin`. |
-| `Additive` | Task-phase hearing is calculated from both the player's body and `Origin`; the more audible result wins per speaker. |
-
-`LightRadius` is used when the host limits hearing to vision. Supply the radius you want applied at the override origin. Values less than or equal to zero currently disable vision-radius limiting at that origin and fall back to the host's maximum distance; `-1` does **not** inherit the local player's radius.
-
-Listener-origin routing is task-phase only. Meetings do not use world-position listener routing.
-
-### Precedence
-
-Built-in control hearing, such as an active supported Parasite or Puppeteer control effect, takes precedence. A third-party listener origin is used only when no built-in control-hearing override is active for that snapshot.
-
-### No host-option context
-
-The listener-origin delegate is `Func<PlayerControl, VoiceListenerResult?>`, not a `VoiceRuleContext` callback. It therefore has no `GetOption` or `GetEnumOption` accessor. If an origin must follow a host option, keep that option's effective state in your integration code and have this callback read the already-resolved state. Do not perform networking or expensive lookups here.
+Legacy and contextual origin callbacks share one registration list. The first finite, non-null origin wins; exceptions and invalid origins are neutral.
 
 ---
 
-## Listener filter
+## Replace, Additive, and light radius
 
-A listener filter muffles all incoming Perfect Comms audio for the local player while any registered predicate returns `true`:
+| Mode | Task-phase behavior |
+| :--- | :--- |
+| `Replace` | Calculate spatial hearing entirely from the override origin. |
+| `Additive` | Compare body-origin and override-origin audibility per speaker; keep the more audible result. |
+
+`LightRadius` matters when the host limits hearing to vision:
+
+| Value | Meaning |
+| :--- | :--- |
+| Any negative value, including `-1` | Inherit the local player's resolved light radius. |
+| `0` | Disable vision-radius limiting at the override origin. |
+| Positive finite value | Use this explicit radius at the override origin. |
+| Non-finite value | Normalize to inheritance. |
+
+Listener-origin relocation is task-phase only. Meeting/Lobby voice does not use the task-world override.
+
+An enabled active built-in Parasite or Puppeteer control-hearing origin takes precedence. If its corresponding built-in host behavior is disabled, an external origin can apply normally.
+
+---
+
+## Contextual listener filter
+
+Use a contextual filter when blindness, hypnosis, or another listener-owned state should muffle all incoming audio:
+
+```csharp
+PerfectCommsApi.RegisterContextualListenerFilter("com.me.mymod", ctx =>
+    new VoiceListenerFilterResult(
+        Muffle: ctx.GetOption("MuffleBlinded") &&
+                 MyRoles.IsBlinded(ctx.Listener)));
+```
+
+The original boolean delegate also remains supported:
 
 ```csharp
 PerfectCommsApi.RegisterListenerFilter(
@@ -66,56 +84,56 @@ PerfectCommsApi.RegisterListenerFilter(
     local => MyRoles.IsBlinded(local));
 ```
 
-This is a listener-side low-pass filter. It changes what the local player hears; it does not muffle what that player transmits and does not identify a particular speaker.
+Legacy and contextual filters share one list and compose as “any muffle.” One active result applies the low-pass effect to all audible incoming routes for the local listener. It does not change that player's transmitted voice and cannot select one speaker; use `VoiceRuleResult.Muffle` or a pair `Muffle` for that.
 
-Listener filters:
-
-- receive only the local `PlayerControl`, with no phase or host-option context;
-- are frame-cached by the audio route, so they may be evaluated once per rendered frame;
-- compose as “any true”: one active filter muffles the listener;
-- treat a throwing predicate as `false`;
-- work on audible incoming routes in both meetings and tasks.
-
-The public `VoiceListenerFilterResult` record is not consumed by API 1.1. Do not use it; `RegisterListenerFilter` requires `Func<PlayerControl, bool>`.
+Filter results are frame-cached. Exceptions are neutral: a throwing legacy predicate behaves as `false`, and a throwing contextual callback returns no muffle.
 
 ---
 
-## Working patterns
+## Phase observers
 
-**Replace hearing with a remote-control target:**
-
-```csharp
-PerfectCommsApi.RegisterListenerOrigin("com.me.mymod", local =>
-    MyRoles.ControlledTarget(local) is PlayerControl target
-        ? new VoiceListenerResult(
-            (Vector2)target.transform.position,
-            MyRoles.TargetLightRadius(target),
-            VoiceListenerMode.Replace)
-        : null);
-```
-
-**Add a second hearing point:**
+A phase observer runs once when the API phase changes:
 
 ```csharp
-PerfectCommsApi.RegisterListenerOrigin("com.me.mymod", local =>
-    MyRoles.LinkedSpiritPosition(local) is Vector2 position
-        ? new VoiceListenerResult(
-            position,
-            MyRoles.SpiritLightRadius(local),
-            VoiceListenerMode.Additive)
-        : null);
+PerfectCommsApi.RegisterVoicePhaseObserver("com.me.mymod", ctx =>
+{
+    if ((ctx.PreviousPhase is VoicePhaseKind.Meeting or VoicePhaseKind.Exile) &&
+        ctx.Phase == VoicePhaseKind.Tasks)
+    {
+        MyVoiceState.AdvanceNextRoundEffects();
+    }
+});
 ```
+
+`VoicePhaseChangedContext` contains `PreviousPhase`, `Phase`, `LocalPlayer`, and all three scoped option accessors. The first observed phase initializes the tracker without firing. Later changes fire once before the new phase's player callbacks.
+
+Several internal menu/lobby states map to `VoicePhaseKind.Lobby`; moving between them does not create an API phase transition. Exile is a distinct API phase, so normal post-meeting bookkeeping must accept `Exile -> Tasks` as shown above (and `Meeting -> Tasks` for flows without Exile). Observer exceptions are ignored.
+
+Observers are useful for integration-owned derived bookkeeping, such as activating a synchronized “muted next round” flag. They do not network or authoritatively create that state.
 
 ---
 
-## Lifecycle
+## Choosing the primitive
 
-Register callbacks once, keep them cheap and allocation-light, and return the neutral value (`null` or `false`) whenever the effect does not apply. Call `PerfectCommsApi.Unregister(modId)` from your unload path; duplicate registrations accumulate.
+- Move or add the local task-world hearing position: listener origin.
+- Muffle everything one listener hears: listener filter.
+- Muffle one speaker for every listener: speaker rule.
+- Muffle or route one speaker/listener pair: pair rule.
+- Run lifecycle bookkeeping at a phase boundary: phase observer.
+
+Register callbacks once, keep them cheap, and return neutral values when inactive. `PerfectCommsApi.Unregister(modId)` removes legacy and contextual callbacks plus observers for that exact id.
 
 ---
 
 ## Next
 
-- **[Overlay Privacy](Mod-Integration-Overlay-Privacy)** — hide, dim, or alias identity-bearing voice UI.
-- **[Host Options & Tabs](Mod-Integration-Host-Options)** — add synchronized host controls.
-- **[API Reference](Mod-Integration-API-Reference)** — complete API 1.1 signatures and limitations.
+- **[Channels](Mod-Integration-Channels)** - speaker/listener pair routing and spatial channels.
+- **[Host Options & Tabs](Mod-Integration-Host-Options)** - options available in contextual callbacks.
+- **[Examples](Mod-Integration-Examples)** - Parasite, Puppeteer, blindness, hypnosis, and next-round recipes.
+
+## Current status / limitations
+
+**Currently broken:** None of the documented API 1.1 primitives on this page.
+
+- Perfect Comms synchronizes registered host-option values only. Your mod owns controller/target state, world positions, phase-persistent role state, UI, and role RPCs.
+- Listener callbacks and observers coordinate cooperative clients; they are not hostile-client authentication or enforcement.

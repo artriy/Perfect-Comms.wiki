@@ -2,7 +2,7 @@
 
 Overlay privacy lets a mod restrict or safely reattribute identity-bearing Perfect Comms UI for the local viewer. It covers the speaking bar, meeting speaking indicators, player-volume activity, and other voice presentation that could reveal who is speaking.
 
-← Back to **[Mod Integration](Mod-Integration)**
+Back to **[Mod Integration](Mod-Integration)**
 
 Overlay rules are **visual only**. They do not mute audio, stop transmission, change a voice route, or alter what another client hears.
 
@@ -31,7 +31,7 @@ public sealed record VoiceOverlayViewerContext(
     bool IsDead);
 ```
 
-The runtime injects `GetOption` and `GetEnumOption` accessors scoped to the callback's `modId`.
+The runtime injects `GetOption`, `GetEnumOption`, and `GetNumberOption` accessors scoped to the callback's `modId`.
 
 ### Viewer verdicts
 
@@ -71,7 +71,7 @@ public sealed record VoiceOverlaySpeakerContext(
     bool SpeakerIsDead);
 ```
 
-The runtime injects host-option accessors scoped to the callback's `modId` here as well.
+The runtime injects all three host-option accessors scoped to the callback's `modId` here as well.
 
 ### Speaker verdicts
 
@@ -86,9 +86,11 @@ Composition is restrictive: `HideAll > HideSource > Alias > Pass`. Repeated alia
 
 ---
 
-## Built-in privacy still applies
+## Built-in privacy and public meetings
 
 External overlay rules compose with Perfect Comms' built-in concealment, blindness, and alias protections. An integration can make presentation more private or provide a safe alias; it cannot use `Pass` to reveal an identity that built-in policy already hides.
+
+During task-world phases, built-in disguise, concealment, blindness, and alias state can hide or reattribute identity-bearing voice UI. Meeting and Exile are public-identity phases: once the game publicly reveals identities, task-world disguise/concealment/blindness does not suppress or alias the real speaker's meeting indicator. Explicit mod API privacy rules still run in those phases and can return `HideAll`, `HideSource`, `DimAll`, or a safe `Alias`.
 
 Overlay callbacks are evaluated from local state and their results are frame-cached. A viewer rule may run once per rendered frame; a speaker rule may run once per active source in that frame. Keep callbacks cheap, allocation-light, and throw-free.
 
@@ -100,7 +102,7 @@ Perfect Comms does not synchronize disguise, concealment, or alias state. Host-o
 
 - To stop or allow transmission, use a **[Gate](Mod-Integration-Gate)** with `Mute`.
 - To create an audible private route, use a **[Channel](Mod-Integration-Channels)**.
-- To muffle everything the local player hears, use a **[Listener Filter](Mod-Integration-Listener-Origin#listener-filter)**.
+- To muffle everything the local player hears, use a **[Listener Filter](Mod-Integration-Listener-Origin#contextual-listener-filter)**.
 - Use overlay privacy only for identity-bearing visual presentation.
 
 ---
@@ -109,4 +111,11 @@ Perfect Comms does not synchronize disguise, concealment, or alias state. Host-o
 
 Register each rule once. Duplicate registrations accumulate. Call `PerfectCommsApi.Unregister(modId)` from the mod's unload path to remove both viewer and speaker rules along with every other registration for that id.
 
-See **[API Reference](Mod-Integration-API-Reference)** for exact signatures, fallback behavior, and known API 1.1 limitations.
+See **[API Reference](Mod-Integration-API-Reference)** for exact signatures and fallback behavior.
+
+## Current status / limitations
+
+**Currently broken:** None of the documented API 1.1 primitives on this page.
+
+- Perfect Comms synchronizes registered host-option values only. Your mod owns disguise/concealment state, aliases, gameplay UI, and role RPCs.
+- Overlay callbacks coordinate cooperative clients; they are not hostile-client authentication or enforcement.

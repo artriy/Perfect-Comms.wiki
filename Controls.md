@@ -90,7 +90,7 @@ Side Layout starts as Single Lane. The fresh guided setup selects Wrapped; at th
 
 ### Meeting and role UI
 
-- **Meeting Speaking Overlay** adds a colored glow to speaking player cards while respecting concealment and blindness rules. It is on by default.
+- **Meeting Speaking Overlay** normally adds a colored glow to the real speaker's public meeting card. Task-world disguises, concealment, and blindness do not change it once the meeting publicly reveals identities; compatible mod privacy rules can still hide or reattribute the indicator. It is on by default.
 - **Jail Unmute Placement** puts the Jailor's temporary unmute control on either the Voice HUD or the jailed player's meeting card. Meeting Card is the default.
 
 ## Advanced tab

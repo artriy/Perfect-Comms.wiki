@@ -13,10 +13,10 @@ Proximity voice chat built directly into Among Us.
 
 Add your own voice behaviours to Perfect Comms **without forking it**.
 
-- **[Mod Integration](Mod-Integration)** - start here: safe soft-dependency setup, working API 1.1 behavior, and known limitations.
-- **[Gate: Mute](Mod-Integration-Gate)** - silence a living player in a supported voice phase.
-- **[Channels: Private & Team Audio](Mod-Integration-Channels)** - create working two-way routes beyond ordinary proximity.
-- **[Listener Origin & Filter](Mod-Integration-Listener-Origin)** - relocate task hearing or muffle all incoming local audio.
+- **[Mod Integration](Mod-Integration)** - start here: safe soft-dependency setup and the complete API 1.1 behavior.
+- **[Gate, Muffle & Player Traits](Mod-Integration-Gate)** - apply speaker/global policy in every API phase.
+- **[Channels & Pair Routing](Mod-Integration-Channels)** - create multiple, receive-only, spatial, and listener-specific routes.
+- **[Listener Origin, Filter & Phase Observer](Mod-Integration-Listener-Origin)** - relocate task hearing, muffle incoming audio, or observe phase changes.
 - **[Overlay Privacy](Mod-Integration-Overlay-Privacy)** - keep speaking UI safe for concealed, blinded, transformed, or aliased identities.
 - **[Host Options & Tabs](Mod-Integration-Host-Options)** - add your own synced host settings and a settings tab.
 - **[API Reference](Mod-Integration-API-Reference)** - every type and method.

@@ -8,7 +8,7 @@
 ### Mod Developers
 - [Mod Integration](Mod-Integration)
 - [Examples](Mod-Integration-Examples)
-- [Gate: Mute](Mod-Integration-Gate)
+- [Gate, Muffle & Traits](Mod-Integration-Gate)
 - [Channels](Mod-Integration-Channels)
 - [Listener Origin & Filter](Mod-Integration-Listener-Origin)
 - [Overlay Privacy](Mod-Integration-Overlay-Privacy)
