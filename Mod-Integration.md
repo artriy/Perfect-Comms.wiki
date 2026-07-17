@@ -1,81 +1,115 @@
 # Mod Integration
 
-Perfect Comms exposes a small public API (`PerfectComms.Api`) so **any** Among Us role mod can add its own voice behaviours - mutes, private radio channels, relocated hearing, host-settings tabs - **without forking Perfect Comms**.
+Perfect Comms API 1.1 exposes a small public surface (`PerfectComms.Api`) so an Among Us role mod can add voice rules, private channels, relocated hearing, host settings, and overlay privacy without forking Perfect Comms.
 
-Your mod references `PerfectComms.dll` as a **soft dependency**, registers its rules in `Load()`, and ships its own DLL. Perfect Comms never references your mod.
+Your mod references `PerfectComms.dll` as a soft dependency, registers only when Perfect Comms is present, and ships its own DLL. Perfect Comms never references your mod.
 
 ---
 
 ## Why this exists
 
-Before this API, adding a new role behaviour meant copying the Perfect Comms source, editing the role engine, the snapshot, the settings RPC, and the host panel, then maintaining that fork forever. Now it is a handful of lines in your own plugin.
+Before this API, adding a role-specific voice behavior meant editing the Perfect Comms role engine, snapshots, settings RPC, and host panel, then maintaining a fork. The public API keeps that logic in the role mod that owns the state.
 
-Everything you register runs **locally on every client** (the same model role mods already use), so most behaviours need no networking at all. The one exception - host-authored toggles - rides the existing authenticated settings RPC for you.
+Callbacks run locally on each client. That avoids a second network protocol only when the underlying role or modifier state is already synchronized by your mod and every relevant client has a compatible integration. Host-option values are the exception: Perfect Comms includes them in its existing host-settings snapshot. The host-object checks are for lobby compatibility, not hostile-client authentication; see [Privacy](https://github.com/artriy/Perfect-Comms/blob/main/PRIVACY.md).
 
 ---
 
 ## 30-second setup
 
-**1. Reference the DLL.** Add `PerfectComms.dll` as an assembly reference. Do **not** ship it - players install Perfect Comms separately (just like MiraAPI / Reactor).
+**1. Reference the DLL.** Add `PerfectComms.dll` as a compile-time assembly reference. Do not bundle it with your mod; players install Perfect Comms separately.
 
-**2. Soft-depend on it** so your mod still loads when Perfect Comms is absent:
+**2. Declare a soft dependency and isolate all API use.** Keep Perfect Comms types out of your plugin's base type, fields, method signatures, and static initializers. Check the literal plugin id before entering a helper that touches the API:
 
 ```csharp
+using BepInEx;
+using BepInEx.Unity.IL2CPP;
+
 [BepInPlugin("com.me.mymod", "My Mod", "1.0.0")]
-[BepInDependency("com.edgetel.perfectcomms", BepInDependency.DependencyFlags.SoftDependency)]
-public class MyModPlugin : BasePlugin
+[BepInDependency(
+    "com.edgetel.perfectcomms",
+    BepInDependency.DependencyFlags.SoftDependency)]
+public sealed class MyModPlugin : BasePlugin
 {
+    private const string PerfectCommsPluginId = "com.edgetel.perfectcomms";
+
     public override void Load()
     {
-        if (IL2CPPChainloader.Instance.Plugins.ContainsKey("com.edgetel.perfectcomms"))
-            RegisterVoice();
-    }
+        if (!IL2CPPChainloader.Instance.Plugins.ContainsKey(PerfectCommsPluginId))
+            return;
 
-    private static void RegisterVoice()
+        PerfectCommsVoiceIntegration.Register();
+    }
+}
+
+internal static class PerfectCommsVoiceIntegration
+{
+    private const string ModId = "com.me.mymod";
+
+    internal static void Register()
     {
-        // Your role logic, your own types - no reflection, no Perfect Comms internals.
-        PerfectComms.Api.PerfectCommsApi.RegisterVoiceRule("com.me.mymod", ctx =>
-            ctx.Phase == PerfectComms.Api.VoicePhaseKind.Meeting && MyRoles.IsGagged(ctx.Player)
+        // This method is entered only after the literal-id presence check.
+        PerfectComms.Api.PerfectCommsApi.RegisterVoiceRule(ModId, ctx =>
+            ctx.Phase == PerfectComms.Api.VoicePhaseKind.Meeting &&
+            !ctx.IsDead &&
+            MyRoles.IsGagged(ctx.Player)
                 ? PerfectComms.Api.VoiceRuleResult.Mute("Gagged")
                 : PerfectComms.Api.VoiceRuleResult.Pass);
     }
+
+    // Call this before a dynamic unload or reload, if your mod supports one.
+    internal static void Unregister()
+        => PerfectComms.Api.PerfectCommsApi.Unregister(ModId);
 }
 ```
 
-That is a complete, working integration. A gagged player is muted in meetings; everyone else is untouched.
+The isolation matters: keep the presence probe in code that has no Perfect Comms API calls or types, then enter the integration helper only when the plugin is present. A soft dependency controls load ordering; it does not make an API reference in an eagerly resolved method or type safe. Using the literal id also keeps the probe independent of the optional API assembly.
 
-> Wrapping the registration in the `ContainsKey` check keeps it a true soft dependency: referencing `PerfectCommsApi` only runs when the DLL is actually present.
+The example targets API 1.1. A presence check does not prove that every method in the version you compiled against exists at runtime, so document and test your minimum supported Perfect Comms version.
 
 ---
 
-## The five primitives
+## The six primitives
 
-| Primitive | What it does | Networking |
+| Primitive | What it currently does | Networking |
 | :--- | :--- | :--- |
-| **[Gate](Mod-Integration-Gate)** | Mute or muffle a player (per-player or whole-lobby) in a phase | None |
-| **[Channel](Mod-Integration-Channels)** | Two players hear each other beyond proximity (team radio, private pairs), with a chosen audio shape | None |
-| **[Listener Origin](Mod-Integration-Listener-Origin)** | Relocate where the local player hears from | None |
-| **[Host Options](Mod-Integration-Host-Options)** | Declarative host toggles/enums, synced to all clients | Automatic |
-| **[Mod Tab](Mod-Integration-Host-Options#mod-tabs)** | Your own tab in the host settings panel | None |
+| **[Gate](Mod-Integration-Gate)** | Mutes a living player in Tasks, Meeting, or Exile | None |
+| **[Channel](Mod-Integration-Channels)** | Gives matching players a working two-way private route with a selected audio shape | None |
+| **[Listener Origin](Mod-Integration-Listener-Origin)** | Replaces or augments where the local player hears from during Tasks | None |
+| **[Host Options](Mod-Integration-Host-Options)** | Adds declarative host booleans/enums and syncs their values | Automatic |
+| **[Mod Tab](Mod-Integration-Host-Options#mod-tabs)** | Gives your settings a tab in the host panel | None |
+| **[Overlay Privacy](Mod-Integration-Overlay-Privacy)** | Dims, hides, or aliases identity-bearing voice indicators | None |
 
 ---
 
-## Ground rules (read once)
+## Ground rules
 
-- **Callbacks must be cheap and must not throw.** They run ~20×/second per player. Every callback is wrapped in `try/catch` and **fails closed** (a throw becomes "no opinion"), but a slow callback slows the whole voice frame.
-- **No allocations in the hot path** where you can avoid them.
-- **`Pass` / `null` means "no opinion"** - defer to built-in rules and other mods. Only return a verdict when your role actually applies.
-- **Channel keys are namespaced by your mod id** automatically, so two mods can never collide.
-- **Unregister on unload:** `PerfectCommsApi.Unregister("com.me.mymod")`.
-- **Everything derives from local state.** Since your mod runs on every client, all clients compute the same verdict and converge - no syncing needed (except host options, handled for you).
+- **Callbacks must be cheap and throw-free.** Audio-routing callbacks run at snapshot cadence, about 20 times per second per player. Overlay-privacy callbacks run at most once per rendered frame.
+- **Audio callback failures are neutral.** An exception becomes `Pass`, `null`, or `false`, so the failed callback adds no restriction. Overlay privacy is intentionally different: invalid or throwing privacy callbacks fail private.
+- **Avoid hot-path allocations** where practical.
+- **Return `Pass` or `null` when your role does not apply.** This lets built-in rules and other integrations decide.
+- **Channel keys are namespaced by mod id** internally, preventing cross-mod collisions.
+- **Keep every key unique within your own mod.** This includes host-option keys across boolean and enum options.
+- **Unregister before dynamic reload/unload.** Re-registering without `PerfectCommsApi.Unregister(ModId)` accumulates callbacks and settings.
+- **Local evaluation is not state synchronization.** Clients converge only when your mod already gives them the same relevant role state and compatible integration code.
+
+---
+
+## Known limitations in API 1.1
+
+- **Per-speaker `VoiceRuleResult.Muffle` is not routed.** The verdict is stored, but it does not currently apply an audible low-pass effect. Use `RegisterListenerFilter` to muffle everything heard by the local listener, or a matching channel with `VoiceAudioShape.Muffle`.
+- **`TwoWay: false` is not dependable directional routing.** Use `TwoWay: true`; do not publish one-way channel behavior against API 1.1.
+- **Proximity channels need an explicit origin.** Distance falloff requires `Shape: VoiceAudioShape.Proximity`, a non-null `Origin`, and a task-phase listener position. Otherwise the route is flat volume.
+- **`LightRadius: -1` does not inherit the local player's radius.** Any value less than or equal to zero disables the listener-origin vision limit. Pass a positive radius when you need that limit.
+- **Gate mute has phase and life-state boundaries.** It is enforced for living speakers in Tasks, Meeting, and Exile. It is not enforced in Lobby or for dead speakers.
 
 ---
 
 ## Next
 
-- Want copy-paste role recipes (Blackmailer, Jailor, Puppeteer, Medium, ...)? **[Examples](Mod-Integration-Examples)**.
-- New to it? Read **[Gate](Mod-Integration-Gate)** first - it covers the majority of role behaviours.
-- Need team comms or private channels? **[Channels](Mod-Integration-Channels)**.
-- Building a "hear from elsewhere" role? **[Listener Origin](Mod-Integration-Listener-Origin)**.
-- Want host-configurable rules and your own settings tab? **[Host Options & Tabs](Mod-Integration-Host-Options)**.
-- Full signatures: **[API Reference](Mod-Integration-API-Reference)**.
+- Start with **[Gate](Mod-Integration-Gate)** for supported mute behavior.
+- Use **[Examples](Mod-Integration-Examples)** for complete role-oriented patterns.
+- Build private team or pair routes with **[Channels](Mod-Integration-Channels)**.
+- Relocate task-phase hearing with **[Listener Origin](Mod-Integration-Listener-Origin)**.
+- Add synchronized controls with **[Host Options & Tabs](Mod-Integration-Host-Options)**.
+- Protect identity-bearing indicators with **[Overlay Privacy](Mod-Integration-Overlay-Privacy)**.
+- See every signature in the **[API Reference](Mod-Integration-API-Reference)**.

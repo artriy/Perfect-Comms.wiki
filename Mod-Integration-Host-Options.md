@@ -1,6 +1,6 @@
 # Host Options & Tabs
 
-Give the host configurable voice settings for your mod, and your own tab in the Perfect Comms host settings panel. Option values are **synced from the host to every client** automatically over the authenticated settings RPC - you never touch networking.
+Host options give a mod session-local toggles and enum steppers in the Perfect Comms host panel. Their current values travel with the host-settings snapshot so callbacks on clients that registered the same option can read the host's selection.
 
 ← Back to **[Mod Integration](Mod-Integration)**
 
@@ -8,89 +8,113 @@ Give the host configurable voice settings for your mod, and your own tab in the 
 
 ## Declare options
 
-Register your options once, in `Load()` (after checking Perfect Comms is present):
+Register options once after confirming Perfect Comms is loaded:
 
 ```csharp
 const string Mod = "com.me.mymod";
 
-// A toggle:
-PerfectCommsApi.RegisterHostOption(Mod,
-    new VoiceHostOption("MuteSilenced", "<color=#FF0000><b>Silencer</b></color>: Mute Silenced", true));
+PerfectCommsApi.RegisterHostOption(
+    Mod,
+    new VoiceHostOption(
+        Key: "MuteSilenced",
+        Label: "<b>Silencer</b>: Mute Silenced",
+        Default: true)
+    {
+        Description = "Prevents silenced players from transmitting voice."
+    });
 
-// A stepper / enum:
-PerfectCommsApi.RegisterHostEnumOption(Mod,
-    new VoiceHostEnumOption("GhostVoice", "<color=#A680FF><b>Spirit</b></color>: Ghost Voice",
-        Default: 0, Choices: new[] { "Off", "Spirit -> Ghost", "Ghost -> Spirit", "Both" }));
+PerfectCommsApi.RegisterHostEnumOption(
+    Mod,
+    new VoiceHostEnumOption(
+        Key: "GhostVoice",
+        Label: "<b>Spirit</b>: Ghost Voice",
+        Default: 0,
+        Choices: new[] { "Off", "Both" })
+    {
+        Description = "Enables a two-way spirit channel."
+    });
 ```
 
-- `Key` is unique within your mod (stored and synced as `modId.Key`).
-- `Label` supports the same rich-text markup the built-in options use.
-- `Default` / `Default + Choices` set the starting value.
+`Description` becomes the option's in-game help text. `Label` supports the rich-text markup used by the built-in host settings.
+
+### Caller validation requirements
+
+API 1.1 silently ignores an empty `modId` or null option, but it does not otherwise validate option declarations. The integrating mod must ensure:
+
+- `modId` is a stable, case-sensitive reverse-DNS id;
+- `Key` is non-empty, stable, case-sensitive, and simple (avoid `.` and control characters);
+- option keys are unique within the mod;
+- enum `Choices` is non-null and non-empty;
+- enum `Default` is in `0..Choices.Length - 1`;
+- callbacks handle an unexpected enum integer safely when clients have mismatched versions.
+
+Duplicate option registrations are not deduplicated. They create duplicate rows while sharing the first value registered for the composed key. Register once.
 
 ---
 
-## Read option values
+## Read values
 
-Inside any [Gate](Mod-Integration-Gate) or [Channel](Mod-Integration-Channels) callback, read the **host-synced** value with the bare key (auto-qualified to your mod):
+`VoiceRuleContext`, `VoiceOverlayViewerContext`, and `VoiceOverlaySpeakerContext` expose accessors for options registered under the same `modId` as the callback:
 
 ```csharp
 PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
-{
-    if (!ctx.GetOption("MuteSilenced")) return VoiceRuleResult.Pass;   // host turned it off
-    return MyRoles.IsSilenced(ctx.Player)
+    ctx.GetOption("MuteSilenced") && MyRoles.IsSilenced(ctx.Player)
         ? VoiceRuleResult.Mute("Silenced")
-        : VoiceRuleResult.Pass;
-});
+        : VoiceRuleResult.Pass);
 
-// enum:
-int ghostMode = ctx.GetEnumOption("GhostVoice");
+PerfectCommsApi.RegisterVoiceChannel(Mod, ctx =>
+    ctx.GetEnumOption("GhostVoice") != 0 && MyRoles.IsSpirit(ctx.Player)
+        ? new VoiceChannelResult("spirit")
+        : null);
 ```
 
-The value every client reads is the **host's** value - clients cannot forge it. When the host flips a toggle, the change is broadcast and every client's callbacks immediately see the new value.
+Pass the bare option key. Perfect Comms composes it as `modId.Key` for local storage and synchronization.
+
+Listener-origin and listener-filter callbacks receive only `PlayerControl`; they do not have option accessors. Resolve any controlling option state elsewhere in your integration before those callbacks read it.
 
 ---
 
-## Mod tabs
-
-Register a tab to group your options under their own page in the host panel, sitting alongside the built-in "TOU MIRA" tab under the **MOD BEHAVIOUR** section:
+## Add one mod tab
 
 ```csharp
 PerfectCommsApi.RegisterModTab(Mod, "My Mod");
-// every RegisterHostOption / RegisterHostEnumOption under `Mod` renders inside this tab
 ```
 
-- Tab **labels are local** (no sync) - every client with your mod registers the same label.
-- A client **without** your mod simply does not render the tab - fail-soft, no errors.
-- Options appear in registration order (toggles, then enums).
+Options render only when the same `modId` also has a tab. One tab is supported per exact `modId`; the first registration fixes its label and later `RegisterModTab` calls for that id are ignored.
 
-A complete host-configurable mod:
-
-```csharp
-private static void RegisterVoice()
-{
-    const string Mod = "com.me.mymod";
-    PerfectCommsApi.RegisterModTab(Mod, "My Mod");
-    PerfectCommsApi.RegisterHostOption(Mod,
-        new VoiceHostOption("MuteSilenced", "<color=#FF0000><b>Silencer</b></color>: Mute Silenced", true));
-
-    PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
-        ctx.GetOption("MuteSilenced") && MyRoles.IsSilenced(ctx.Player)
-            ? VoiceRuleResult.Mute("Silenced")
-            : VoiceRuleResult.Pass);
-}
-```
+Tabs appear in tab-registration order beneath **MOD BEHAVIOUR**. Inside a tab, all toggles render first in toggle-registration order, followed by all enums in enum-registration order. A client without the mod does not register or render its tab.
 
 ---
 
-## How the sync works (for the curious)
+## Value lifetime and synchronization
 
-Option values ride a trailing, **hash-keyed** block appended to the host's settings RPC. Because entries are keyed by a hash of `modId.Key` rather than a fixed byte offset, adding or removing options never shifts the rest of the packet, and older clients that stop reading before the block simply keep their defaults. The wire format is forward- and backward-compatible by construction.
+- Values are session-local memory owned by Perfect Comms. They are not written to the mod's or Perfect Comms' BepInEx configuration and reset to registered defaults after restart/re-registration.
+- Only option values are synchronized. Tab labels, option labels, choices, descriptions, and callback state are local declarations; clients need compatible mod/API registrations for matching behavior.
+- Unknown option hashes on a client are ignored. A client without the option keeps no callback-visible value for it.
+- The host-settings snapshot supports at most **256 synchronized mod options total across all installed mods**. Exceeding that limit prevents the settings snapshot from being sent.
 
-You do not need to do anything for this - registering an option is enough.
+### Key and trust limitations
+
+The wire block identifies each option with a 32-bit hash of `modId.Key`. It is offset-independent, but it is not collision-proof. Stable reverse-DNS ids and simple unique keys reduce accidental ambiguity; API 1.1 does not detect hash collisions.
+
+Host-object matching on the settings RPC is a lobby-compatibility check, not hostile-client authentication. Host options are appropriate for cooperative lobby policy, not security-sensitive authorization. Do not claim that a modified client is unable to forge or ignore values.
+
+---
+
+## Registration lifecycle
+
+All registration methods except `RegisterModTab` accumulate duplicates. If an integration can be initialized more than once, guard it or call:
+
+```csharp
+PerfectCommsApi.Unregister(Mod);
+```
+
+before registering again. `Unregister(modId)` removes every callback, gate, channel, origin, filter, overlay rule, tab, option declaration, local value, and remote default/value for that id. API 1.1 has no per-option or per-callback unregister method.
 
 ---
 
 ## Next
 
-- **[API Reference](Mod-Integration-API-Reference)** - every type and method.
+- **[Overlay Privacy](Mod-Integration-Overlay-Privacy)** — host-configurable visual privacy rules.
+- **[API Reference](Mod-Integration-API-Reference)** — every API 1.1 type, signature, fallback, and limitation.
 - **[Gate](Mod-Integration-Gate)** · **[Channels](Mod-Integration-Channels)** · **[Listener Origin](Mod-Integration-Listener-Origin)**

@@ -1,208 +1,327 @@
 # Examples
 
-Worked examples that recreate familiar Town of Us style role behaviours with the public API. Each shows the same pattern you would use in your own mod: reference your **own** role/modifier types at compile time (no reflection), and return a verdict only when your role applies.
+These examples show API 1.1 behavior that works today. Role and modifier checks such as `GetRole<T>`, `GetModifier<T>`, and `MyRoles.*` are placeholders for your own mod's compile-time API.
 
-All snippets assume you registered under one mod id and have already confirmed Perfect Comms is present (see [Mod Integration](Mod-Integration)).
+All examples share one registration class. Call `Register()` only after the literal plugin-id presence check shown in [Mod Integration](Mod-Integration). Keep only the recipe methods you need:
 
 ```csharp
 using PerfectComms.Api;
-const string Mod = "com.me.mymod";
+using UnityEngine;
+
+internal static class PerfectCommsVoiceIntegration
+{
+    private const string Mod = "com.me.mymod";
+
+    internal static void Register()
+    {
+        PerfectCommsApi.RegisterModTab(Mod, "My Mod");
+
+        RegisterBlackmailer();
+        RegisterJailor();
+        RegisterPuppeteer();
+        RegisterMedium();
+        RegisterHiddenVoice();
+        RegisterHackerJam();
+        RegisterOverlayPrivacy();
+    }
+
+    internal static void Unregister()
+        => PerfectCommsApi.Unregister(Mod);
+
+    // Paste the selected recipe methods below into this class.
+}
 ```
 
-← Back to **[Mod Integration](Mod-Integration)**
+Call `Unregister()` before a dynamic unload or reload. Normal process exit needs no special cleanup.
+
+Back to **[Mod Integration](Mod-Integration)**
 
 ---
 
 ## Blackmailer
 
-**Behaviour:** a blackmailed player cannot talk during meetings. Optionally they also stay muted for the following round.
+**Behavior:** a currently blackmailed living player cannot talk during a meeting. A separate host option can keep the player muted during the following task round.
 
-**Primitive:** [Gate](Mod-Integration-Gate). Two host toggles drive it.
+**Primitive:** [Gate](Mod-Integration-Gate).
 
 ```csharp
-PerfectCommsApi.RegisterModTab(Mod, "My Mod");
-PerfectCommsApi.RegisterHostOption(Mod,
-    new VoiceHostOption("MuteBlackmailed", "<color=#FF1919><b>Blackmailer</b></color>: Mute in Meetings", true));
-PerfectCommsApi.RegisterHostOption(Mod,
-    new VoiceHostOption("MuteBlackmailedNextRound", "<color=#FF1919><b>Blackmailer</b></color>: Mute Next Round", false));
-
-PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
+private static void RegisterBlackmailer()
 {
-    // Your own modifier, your own check - no Perfect Comms internals.
-    bool blackmailed = ctx.Player.GetModifier<BlackmailedModifier>() != null;
-    if (!blackmailed) return VoiceRuleResult.Pass;
+    PerfectCommsApi.RegisterHostOption(Mod,
+        new VoiceHostOption(
+            "MuteBlackmailed",
+            "Blackmailer: Mute in Meetings",
+            true));
+    PerfectCommsApi.RegisterHostOption(Mod,
+        new VoiceHostOption(
+            "MuteBlackmailedNextRound",
+            "Blackmailer: Mute Next Round",
+            false));
 
-    // Meetings: muted when the host enabled it.
-    if (ctx.Phase == VoicePhaseKind.Meeting && ctx.GetOption("MuteBlackmailed"))
-        return VoiceRuleResult.Mute("Blackmailed");
+    PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
+    {
+        if (ctx.IsDead)
+            return VoiceRuleResult.Pass;
 
-    // Tasks of the following round: muted when the next-round toggle is on.
-    if (ctx.Phase == VoicePhaseKind.Tasks
-        && ctx.GetOption("MuteBlackmailedNextRound")
-        && MyRoles.WasBlackmailedLastMeeting(ctx.Player))
-        return VoiceRuleResult.Mute("Blackmailed");
+        // Current meeting state and persisted next-round state are separate.
+        // Do not put a current-modifier guard in front of both branches.
+        if (ctx.Phase == VoicePhaseKind.Meeting &&
+            ctx.GetOption("MuteBlackmailed") &&
+            ctx.Player.GetModifier<BlackmailedModifier>() != null)
+        {
+            return VoiceRuleResult.Mute("Blackmailed");
+        }
 
-    return VoiceRuleResult.Pass;
-});
+        if (ctx.Phase == VoicePhaseKind.Tasks &&
+            ctx.GetOption("MuteBlackmailedNextRound") &&
+            MyRoles.WasBlackmailedLastMeeting(ctx.Player))
+        {
+            return VoiceRuleResult.Mute("Blackmailed");
+        }
+
+        return VoiceRuleResult.Pass;
+    });
+}
 ```
 
-> `WasBlackmailedLastMeeting` is your own bookkeeping - track who was blackmailed when the meeting ended and clear it when the next meeting starts. The API only needs the boolean.
+`WasBlackmailedLastMeeting` is your bookkeeping. Record the affected player when the meeting ends, then clear the state at the boundary your design requires.
 
 ---
 
 ## Jailor
 
-**Behaviour:** the jailed player is muted in meetings, but the Jailor can choose to let them speak.
+**Behavior:** a jailed living player is muted in meetings until the Jailor's already-synchronized state allows them to speak.
 
-**Primitive:** [Gate](Mod-Integration-Gate), gated on your own "is this player jailed, and has the jailor opened their mic?" state.
+**Primitive:** [Gate](Mod-Integration-Gate).
 
 ```csharp
-PerfectCommsApi.RegisterHostOption(Mod,
-    new VoiceHostOption("MuteJailed", "<color=#A6A6A6><b>Jailor</b></color>: Mute Jailee in Meetings", true));
-
-PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
+private static void RegisterJailor()
 {
-    if (ctx.Phase != VoicePhaseKind.Meeting) return VoiceRuleResult.Pass;
-    if (!ctx.GetOption("MuteJailed")) return VoiceRuleResult.Pass;
+    PerfectCommsApi.RegisterHostOption(Mod,
+        new VoiceHostOption(
+            "MuteJailed",
+            "Jailor: Mute Jailee in Meetings",
+            true));
 
-    var jail = ctx.Player.GetModifier<JailedModifier>();
-    if (jail == null) return VoiceRuleResult.Pass;
+    PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
+    {
+        if (ctx.Phase != VoicePhaseKind.Meeting ||
+            ctx.IsDead ||
+            !ctx.GetOption("MuteJailed"))
+        {
+            return VoiceRuleResult.Pass;
+        }
 
-    // Jailor unmuted them this meeting -> let them speak.
-    if (MyRoles.JailorAllowedVoice(ctx.Player)) return VoiceRuleResult.Pass;
+        if (ctx.Player.GetModifier<JailedModifier>() == null)
+            return VoiceRuleResult.Pass;
 
-    return VoiceRuleResult.Mute("Jailed");
-});
+        return MyRoles.JailorAllowedVoice(ctx.Player)
+            ? VoiceRuleResult.Pass
+            : VoiceRuleResult.Mute("Jailed");
+    });
+}
 ```
 
-> The "jailor opened the mic" decision is your mod's own networked state. Perfect Comms just reads the resulting boolean each frame, so the verdict converges on every client.
+The Jailor decision is your mod's networked state. Perfect Comms does not synchronize it.
 
 ---
 
 ## Puppeteer
 
-**Behaviour:** while the Puppeteer controls a victim, the victim is muted, and the Puppeteer hears the world **from the victim's body** (their own body is frozen).
+**Behavior:** during Tasks, a controlled living victim is muted and the local Puppeteer hears from the victim's position instead of their own.
 
-**Primitives:** [Gate](Mod-Integration-Gate) for the victim mute + [Listener Origin](Mod-Integration-Listener-Origin) (`Replace`) for the hearing swap.
+**Primitives:** [Gate](Mod-Integration-Gate) and [Listener Origin](Mod-Integration-Listener-Origin).
 
 ```csharp
-PerfectCommsApi.RegisterHostOption(Mod,
-    new VoiceHostOption("MutePuppeteered", "<color=#FF1919><b>Puppeteer</b></color>: Mute Controlled Victim", true));
-PerfectCommsApi.RegisterHostOption(Mod,
-    new VoiceHostOption("PuppeteerHearsVictim", "<color=#FF1919><b>Puppeteer</b></color>: Hear From Victim", true));
-
-// 1) Mute the controlled victim.
-PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
-    ctx.GetOption("MutePuppeteered") && ctx.Player.GetModifier<PuppeteerControlModifier>() != null
-        ? VoiceRuleResult.Mute("Controlled")
-        : VoiceRuleResult.Pass);
-
-// 2) Relocate the Puppeteer's hearing to the victim's position (local player only).
-PerfectCommsApi.RegisterListenerOrigin(Mod, local =>
+private static void RegisterPuppeteer()
 {
-    var victim = MyRoles.VictimControlledBy(local);   // the player this local Puppeteer is driving
-    return victim != null
-        ? new VoiceListenerResult(victim.transform.position, LightRadius: -1f, VoiceListenerMode.Replace)
-        : null;
-});
+    PerfectCommsApi.RegisterHostOption(Mod,
+        new VoiceHostOption(
+            "MutePuppeteered",
+            "Puppeteer: Mute Controlled Victim",
+            true));
+
+    PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
+        ctx.Phase == VoicePhaseKind.Tasks &&
+        !ctx.IsDead &&
+        ctx.GetOption("MutePuppeteered") &&
+        ctx.Player.GetModifier<PuppeteerControlModifier>() != null
+            ? VoiceRuleResult.Mute("Controlled")
+            : VoiceRuleResult.Pass);
+
+    PerfectCommsApi.RegisterListenerOrigin(Mod, local =>
+    {
+        // This state must become null outside the active task-phase control.
+        var victim = MyRoles.VictimControlledBy(local);
+        if (victim == null)
+            return null;
+
+        // Supply a real positive world-unit radius when vision should limit hearing.
+        float radius = MyRoles.HearingRadiusAt(victim);
+        return new VoiceListenerResult(
+            (Vector2)victim.transform.position,
+            radius,
+            VoiceListenerMode.Replace);
+    });
+}
 ```
 
-> Listener-origin callbacks receive only the local `PlayerControl`, not a `VoiceRuleContext`, so they cannot call `ctx.GetOption`. If you want the swap to honour a host toggle, only set the controlling state in `MyRoles.VictimControlledBy` when your synced toggle is on, or simply always relocate and let the victim-mute toggle govern the audible result. (For a Parasite-style "hear your own body **and** the victim", use `VoiceListenerMode.Additive` instead of `Replace`.)
+Listener-origin callbacks receive only the local `PlayerControl`; they do not receive a `VoiceRuleContext` and cannot call `GetOption`. This example therefore ties relocation directly to your synchronized control state instead of registering an option it cannot read. API 1.1 also does not treat `LightRadius: -1` as inheritance: any non-positive value disables the vision-radius limit.
+
+Use `VoiceListenerMode.Additive` when the local player should hear from both their own body and the supplied origin.
 
 ---
 
 ## Medium
 
-**Behaviour:** a living Medium and the dead players can talk to each other privately during tasks, as a two-way séance channel, while the living crew cannot hear it.
+**Behavior:** during Tasks, a living Medium and dead players share a private, full-volume, two-way radio route. The host can turn the route Off or set it to Both.
 
-**Primitive:** [Channel](Mod-Integration-Channels). Everyone on the séance shares one key; non-members never resolve it, so they are excluded automatically.
-
-```csharp
-PerfectCommsApi.RegisterHostEnumOption(Mod,
-    new VoiceHostEnumOption("MediumVoice", "<color=#A680FF><b>Medium</b></color>: Ghost Voice",
-        Default: 3, Choices: new[] { "Off", "Medium -> Ghosts", "Ghosts -> Medium", "Both" }));
-
-PerfectCommsApi.RegisterVoiceChannel(Mod, ctx =>
-{
-    // Channel membership: the living Medium and any dead player join the same key.
-    bool isMedium = ctx.Player.GetRole<MediumRole>() != null && !ctx.IsDead;
-    bool isGhost  = ctx.IsDead;
-    if (!isMedium && !isGhost) return null;
-
-    // One shared key for the séance. (Use a per-medium key if you support multiple mediums.)
-    return new VoiceChannelResult("medium-seance", TwoWay: true, Shape: VoiceAudioShape.Radio);
-});
-```
-
-### Directional variants
-
-The host enum above offers one-way modes. Channels express direction with `TwoWay`:
-
-- **Medium -> Ghosts only:** ghosts hear the medium, not vice versa. Give the *medium* a one-way link and ghosts a listen-only side:
+**Primitive:** [Channel](Mod-Integration-Channels).
 
 ```csharp
-PerfectCommsApi.RegisterVoiceChannel(Mod, ctx =>
+private static void RegisterMedium()
 {
-    int mode = ctx.GetEnumOption("MediumVoice");      // 0 Off, 1 M->G, 2 G->M, 3 Both
-    if (mode == 0) return null;
+    PerfectCommsApi.RegisterHostEnumOption(Mod,
+        new VoiceHostEnumOption(
+            "MediumVoice",
+            "Medium: Ghost Voice",
+            Default: 1,
+            Choices: new[] { "Off", "Both" }));
 
-    bool isMedium = ctx.Player.GetRole<MediumRole>() != null && !ctx.IsDead;
-    bool isGhost  = ctx.IsDead;
-    if (!isMedium && !isGhost) return null;
+    PerfectCommsApi.RegisterVoiceChannel(Mod, ctx =>
+    {
+        if (ctx.Phase != VoicePhaseKind.Tasks ||
+            ctx.GetEnumOption("MediumVoice") != 1)
+        {
+            return null;
+        }
 
-    // Both -> two-way. Otherwise the speaker side that is allowed gets a one-way link.
-    bool twoWay = mode == 3;
-    return new VoiceChannelResult("medium-seance", TwoWay: twoWay, Shape: VoiceAudioShape.Radio);
-});
+        bool isLivingMedium =
+            !ctx.IsDead &&
+            ctx.Player.GetRole<MediumRole>() != null;
+        bool isGhost = ctx.IsDead;
+
+        if (!isLivingMedium && !isGhost)
+            return null;
+
+        // Use a per-Medium key if your mod permits multiple simultaneous Mediums.
+        return new VoiceChannelResult(
+            "medium-seance",
+            TwoWay: true,
+            Shape: VoiceAudioShape.Radio);
+    });
+}
 ```
 
-> Channels are full-volume radio by default. For a spatial seance (the ghost is loud near the spirit point and fades with distance), set `Shape: VoiceAudioShape.Proximity` and pass `Origin: spiritPosition` on the channel result - the listener then hears from that point with falloff, no separate listener-origin call needed. See [Channels: Spatial channels](Mod-Integration-Channels#spatial-channels-origin).
+API 1.1 does not provide dependable one-way routing with `TwoWay: false`, so this recipe intentionally exposes only Off and Both. A Proximity-shaped channel is spatial only when it also supplies an explicit `Origin` and is evaluated with a task listener position; otherwise it is flat.
 
 ---
 
-## Swooper / invisibility
+## Hidden-role mute
 
-**Behaviour:** while a role is invisible (swooped, vanished, phased), they cannot be heard.
+**Behavior:** a living hidden role cannot be heard during Tasks.
 
-**Primitive:** [Gate](Mod-Integration-Gate). Fold every "invisible" modifier into one check.
+**Primitive:** [Gate](Mod-Integration-Gate).
 
 ```csharp
-PerfectCommsApi.RegisterHostOption(Mod,
-    new VoiceHostOption("MuteHidden", "<color=#8E7CC3><b>Hidden Roles</b></color>: Mute While Hidden", true));
-
-PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
+private static void RegisterHiddenVoice()
 {
-    if (!ctx.GetOption("MuteHidden")) return VoiceRuleResult.Pass;
-    bool hidden =
-        ctx.Player.GetModifier<SwoopModifier>() != null ||
-        ctx.Player.GetModifier<VanishModifier>() != null;
-    return hidden ? VoiceRuleResult.Mute("Hidden") : VoiceRuleResult.Pass;
-});
+    PerfectCommsApi.RegisterHostOption(Mod,
+        new VoiceHostOption(
+            "MuteHidden",
+            "Hidden Roles: Mute While Hidden",
+            true));
+
+    PerfectCommsApi.RegisterVoiceRule(Mod, ctx =>
+    {
+        if (ctx.Phase != VoicePhaseKind.Tasks ||
+            ctx.IsDead ||
+            !ctx.GetOption("MuteHidden"))
+        {
+            return VoiceRuleResult.Pass;
+        }
+
+        bool hidden =
+            ctx.Player.GetModifier<SwoopModifier>() != null ||
+            ctx.Player.GetModifier<VanishModifier>() != null;
+
+        return hidden
+            ? VoiceRuleResult.Mute("Hidden")
+            : VoiceRuleResult.Pass;
+    });
+}
 ```
 
 ---
 
-## System-wide effect (Hacker jam)
+## System-wide effect
 
-**Behaviour:** while a system effect is active, everyone is muted for its duration.
+**Behavior:** living speakers are muted while a synchronized system effect is active in Tasks or Meetings.
 
-**Primitive:** global gate - cheaper than a per-player rule.
+**Primitive:** [Gate](Mod-Integration-Gate), using phase-scoped global gates.
 
 ```csharp
-PerfectCommsApi.RegisterGlobalGate(Mod, VoicePhaseKind.Meeting, () => MySystems.JamActive, "Jammed");
-PerfectCommsApi.RegisterGlobalGate(Mod, VoicePhaseKind.Tasks,   () => MySystems.JamActive, "Jammed");
+private static void RegisterHackerJam()
+{
+    PerfectCommsApi.RegisterGlobalGate(
+        Mod,
+        VoicePhaseKind.Tasks,
+        () => MySystems.JamActive,
+        "Jammed");
+
+    PerfectCommsApi.RegisterGlobalGate(
+        Mod,
+        VoicePhaseKind.Meeting,
+        () => MySystems.JamActive,
+        "Jammed");
+}
 ```
+
+The predicate must be cheap and must read state your mod already synchronizes.
+
+---
+
+## Hide an identity-bearing speaker indicator
+
+**Behavior:** when your role system says a speaker's identity is hidden, suppress that speaker's identity-bearing voice indicator.
+
+**Primitive:** [Overlay Privacy](Mod-Integration-Overlay-Privacy).
+
+```csharp
+private static void RegisterOverlayPrivacy()
+{
+    PerfectCommsApi.RegisterHostOption(Mod,
+        new VoiceHostOption(
+            "HideHiddenVoiceIndicators",
+            "Hidden Roles: Hide Voice Indicators",
+            true));
+
+    PerfectCommsApi.RegisterOverlaySpeakerRule(Mod, ctx =>
+        ctx.GetOption("HideHiddenVoiceIndicators") &&
+        MyRoles.IsVoiceIdentityHidden(ctx.Speaker)
+            ? VoiceOverlaySpeakerResult.HideSource
+            : VoiceOverlaySpeakerResult.Pass);
+}
+```
+
+Overlay-privacy callbacks compose restrictively and fail private if they throw or return invalid data. Keep the predicate cheap and deterministic.
 
 ---
 
 ## Notes carried by every example
 
-- The role/modifier checks (`GetModifier<T>`, `GetRole<T>`, `MyRoles.*`) are **your** mod's API - you reference your own types directly. Perfect Comms never sees them.
-- Keep callbacks cheap; they run ~20x/second per player.
-- Return `Pass` / `null` whenever your role does not apply.
-- Everything derives from local state, so all clients converge with no networking (host option *values* are synced for you).
+- Role and modifier checks are your mod's API; Perfect Comms does not discover or synchronize them.
+- Audio callbacks run at about 20 Hz per player. Overlay callbacks run at most once per rendered frame.
+- Return `Pass` or `null` whenever your behavior does not apply.
+- Audio callback exceptions fall back to a neutral result. Overlay privacy intentionally fails private.
+- Clients converge only when they have compatible integration code and your underlying role state is already synchronized.
+- Use unique option keys within your mod and register its tab once.
 
 ## Next
 
 - **[API Reference](Mod-Integration-API-Reference)** - every type and method.
-- **[Gate](Mod-Integration-Gate)** · **[Channels](Mod-Integration-Channels)** · **[Listener Origin](Mod-Integration-Listener-Origin)** · **[Host Options & Tabs](Mod-Integration-Host-Options)**
+- **[Gate](Mod-Integration-Gate)** - supported mute behavior.
+- **[Channels](Mod-Integration-Channels)** - working two-way custom routes.
+- **[Listener Origin](Mod-Integration-Listener-Origin)** - task-phase hearing relocation.
+- **[Host Options & Tabs](Mod-Integration-Host-Options)** - synchronized controls.
+- **[Overlay Privacy](Mod-Integration-Overlay-Privacy)** - identity-bearing indicator policy.

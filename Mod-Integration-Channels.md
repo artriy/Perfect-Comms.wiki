@@ -1,27 +1,28 @@
-# Channels: Private & Team Radio
+# Channels: Private & Team Audio
 
-A channel lets two (or more) players hear each other **beyond proximity** - team comms, faction radio, or a private one-to-one link - with a chosen audio shape (full-volume radio, muffled, or proximity-shaped).
+A channel lets players who resolve the same channel key hear one another outside the ordinary proximity route. API 1.1 supports flat radio audio, flat muffled audio, and task-phase spatial audio from an explicit world position.
 
 ← Back to **[Mod Integration](Mod-Integration)**
 
 ---
 
-## How it works
+## Register a channel resolver
 
-You return the channel a player belongs to this frame. **Two players that resolve the same key hear each other.** Keys are namespaced by your mod id internally, so they never collide with other mods or the built-in channels.
+Register a callback that returns one channel membership for the player being evaluated, or `null` when the player is not on a channel:
 
 ```csharp
 PerfectCommsApi.RegisterVoiceChannel("com.me.mymod", ctx =>
 {
-    // Everyone on the same team shares one key -> they hear each other.
     byte team = MyRoles.TeamOf(ctx.Player);
     return team != byte.MaxValue
         ? new VoiceChannelResult($"team:{team}")
-        : null;   // not on a channel this frame
+        : null;
 });
 ```
 
-Return `null` when the player is not on any channel.
+`VoiceRuleContext` supplies the player, phase, local/dead flags, and access to this mod's host-synced options. The key must be non-empty. Perfect Comms namespaces it by `modId`, so only players whose resolver returns the same key for the same mod can share the route.
+
+Return `null` whenever the rule does not apply. A non-null result with an empty key is ignored and can prevent a later resolver registered under the same mod id from being considered.
 
 ---
 
@@ -29,46 +30,50 @@ Return `null` when the player is not on any channel.
 
 ```csharp
 new VoiceChannelResult(
-    Key,                         // string: same key on two players = they hear each other
-    TwoWay = true,               // false = directional (see below)
-    Shape  = VoiceAudioShape.Radio,
-    Volume = 1f);
+    Key,                                      // required, non-empty
+    TwoWay: true,                             // keep true in API 1.1
+    Shape: VoiceAudioShape.Radio,
+    Volume: 1f,                               // clamped to 0..1
+    Origin: null);
 ```
 
-### Audio shape
+Perfect Comms accepts the first non-null, non-empty channel membership for a player. Within one mod id, callbacks are checked in registration order. Avoid depending on order between different mods; register one resolver per mod and decide its channel internally.
 
-| `VoiceAudioShape` | Sound |
+### Audio shapes
+
+| Shape | Current API 1.1 behavior |
 | :--- | :--- |
-| `Radio` *(default)* | Full volume, no falloff - classic team comms. |
-| `Muffle` | Heard, but low-pass filtered. Good for "muffled link" effects. |
-| `Proximity` | Proximity-shaped - falls off with distance. By default from the speaker's body; set `Origin` to hear from a fixed point. |
+| `Radio` | Flat, unfiltered audio with no distance falloff. This is the default. |
+| `Muffle` | Flat audio through the listener-muffle low-pass filter. |
+| `Proximity` | Spatial falloff only when `Origin` is explicitly supplied and a task-phase listener position is available. |
 
-`Volume` (0-1) scales the channel audio.
+`Volume` is clamped to `0f..1f` before routing.
 
-### Spatial channels (`Origin`)
+### Spatial channels
 
-A `Proximity` channel can carry an `Origin` point. When set, the listener hears the speaker **as if the audio came from `Origin`**, with normal distance falloff - not from the speaker's body. This is how a Medium seance is heard from the spirit's location: stand near the spirit point and the ghost is loud; walk away and it fades.
+For working spatial audio, use `Shape: VoiceAudioShape.Proximity` and provide an explicit `Origin`:
 
 ```csharp
 PerfectCommsApi.RegisterVoiceChannel("com.me.mymod", ctx =>
     MyRoles.SeancePoint(ctx.Player) is Vector2 spirit
-        ? new VoiceChannelResult("seance", Shape: VoiceAudioShape.Proximity, Origin: spirit)
+        ? new VoiceChannelResult(
+            "seance",
+            Shape: VoiceAudioShape.Proximity,
+            Origin: spirit)
         : null);
 ```
 
-`Origin` is only used when `Shape` is `Proximity`. Spatial routing needs a listener position, so it applies during the task phase (where players have positions); in meetings the channel falls back to flat audio.
+During tasks, the target is heard from `Origin` with the host's distance/falloff settings. A `Proximity` result without `Origin` is currently flat audio, not speaker-body proximity. Meetings do not provide a spatial listener position, so `Proximity` channels also fall back to flat audio there.
 
-### Directional channels
+### One-way channels are not supported in API 1.1
 
-`TwoWay: true` (default) - both players hear each other.
-
-`TwoWay: false` - a one-directional link. The reverse direction is suppressed unless the listener also shares a two-way link. Use this for "this role hears its target, but the target does not hear back".
+Leave `TwoWay` at `true`. Although the public record contains `TwoWay`, setting it to `false` does not provide a reliable one-directional route in API 1.1. Do not build role behavior around `TwoWay: false`.
 
 ---
 
-## Patterns
+## Working patterns
 
-**Faction radio** (all members hear each other, full volume):
+**Faction radio:**
 
 ```csharp
 PerfectCommsApi.RegisterVoiceChannel("com.me.mymod", ctx =>
@@ -77,47 +82,41 @@ PerfectCommsApi.RegisterVoiceChannel("com.me.mymod", ctx =>
         : null);
 ```
 
-**Private pair** (owner ↔ target, keyed by the owner so only that pair matches):
+**Private pair:**
 
 ```csharp
 PerfectCommsApi.RegisterVoiceChannel("com.me.mymod", ctx =>
 {
-    byte ownerId = MyRoles.LinkOwnerOf(ctx.Player); // owner for both members of the pair
+    byte ownerId = MyRoles.LinkOwnerOf(ctx.Player);
     return ownerId != byte.MaxValue
         ? new VoiceChannelResult($"link:{ownerId}")
         : null;
 });
 ```
 
-**Muffled "swallowed" link at reduced volume:**
+**Host-configurable channel:**
 
 ```csharp
 PerfectCommsApi.RegisterVoiceChannel("com.me.mymod", ctx =>
-    MyRoles.SwallowedBy(ctx.Player) is byte predator
-        ? new VoiceChannelResult($"belly:{predator}", Shape: VoiceAudioShape.Muffle, Volume: 0.7f)
-        : null);
-```
-
-**One-way overhear** (a spy hears a room's occupants, not vice versa):
-
-```csharp
-PerfectCommsApi.RegisterVoiceChannel("com.me.mymod", ctx =>
-    MyRoles.SpyChannelFor(ctx.Player) is string room
-        ? new VoiceChannelResult(room, TwoWay: false)
+    ctx.GetOption("CultRadio") && MyRoles.IsCultist(ctx.Player)
+        ? new VoiceChannelResult("cult")
         : null);
 ```
 
 ---
 
-## Notes
+## Routing and failure behavior
 
-- The channel route is evaluated **after** mutes - a player muted by a [Gate](Mod-Integration-Gate) stays muted even if they share a channel.
-- Channels apply in both **meeting** and **task** phases (mirroring the built-in team radio), before built-in radio resolves.
-- Like every primitive, channel resolution is **local and fail-closed** - a throwing callback yields `null` (no channel).
+- A living speaker muted during Tasks/Meeting/Exile by a built-in rule or `VoiceRuleResult.Mute(...)` stays muted; a channel does not bypass that mute. API 1.1 gate mute is not enforced for dead speakers or Lobby voice.
+- Mod channels are checked in meetings and tasks before built-in team radio.
+- Channel state is evaluated locally from your mod's state. Perfect Comms does not synchronize role or membership state for you.
+- A throwing callback is treated as `null` for that evaluation.
+- Register once and call `PerfectCommsApi.Unregister(modId)` from your unload path. Duplicate registrations accumulate.
 
 ---
 
 ## Next
 
-- **[Listener Origin](Mod-Integration-Listener-Origin)** - relocate where a player hears from.
-- **[Host Options & Tabs](Mod-Integration-Host-Options)** - gate a channel behind a host toggle.
+- **[Listener Origin](Mod-Integration-Listener-Origin)** — relocate where the local player hears from.
+- **[Host Options & Tabs](Mod-Integration-Host-Options)** — gate a channel behind a host toggle.
+- **[API Reference](Mod-Integration-API-Reference)** — complete API 1.1 signatures and limitations.
