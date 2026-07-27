@@ -1,6 +1,6 @@
 # API Reference
 
-Supported namespace: `PerfectComms.Api` in `PerfectComms.dll`. Current API version: **1.1**.
+Supported namespace: `PerfectComms.Api` in `PerfectComms.dll`. Current API version: **1.2**.
 
 Back to **[Mod Integration](Mod-Integration)**
 
@@ -10,9 +10,9 @@ Only the types in `PerfectComms.Api` are the supported integration contract. Pub
 
 ## Compatibility contract
 
-The completed API 1.1 preserves all original public enum values, positional record constructors, and registration signatures. Existing integrations can keep their source and binaries unchanged. New context properties are init-only additions; new behavior uses separately named methods instead of ambiguous delegate overloads.
+API 1.2 preserves all API 1.0 and 1.1 public enum values, positional record constructors, and registration signatures. Existing integrations can keep their source and binaries unchanged. New context/result properties are init-only additions; new behavior uses separately named methods instead of ambiguous delegate overloads.
 
-The legacy signatures remain:
+The original signatures remain:
 
 ```csharp
 RegisterVoiceRule(string, Func<VoiceRuleContext, VoiceRuleResult>);
@@ -28,14 +28,14 @@ RegisterOverlaySpeakerRule(string, Func<VoiceOverlaySpeakerContext, VoiceOverlay
 Unregister(string);
 ```
 
-The completed runtime fixes behavior behind those calls: per-speaker muffle, Lobby/dead/global gate enforcement, multiple and receive-only channels, speaker-position Proximity fallback, and `LightRadius: -1` inheritance.
+The runtime preserves the completed behavior behind those calls: per-speaker muffle, Lobby/dead/global gate enforcement, multiple and receive-only channels, speaker-position Proximity fallback, and `LightRadius: -1` inheritance. API 1.2 adds listener sight-obscuration state without changing the existing filter constructor.
 
 ---
 
 ## Runtime version and capabilities
 
 ```csharp
-public const string ApiVersion = "1.1";
+public const string ApiVersion = "1.2";
 public const string PluginId = "com.edgetel.perfectcomms";
 
 public static string RuntimeApiVersion { get; }
@@ -61,10 +61,15 @@ public enum VoiceApiCapability
     ConditionalHostOptions = 1 << 8,
     NumericHostOptions = 1 << 9,
     OverlayPrivacy = 1 << 10,
+    ManagedTeamRadio = 1 << 11,
+    PersistentHostOptions = 1 << 12,
+    OverlayAppearance = 1 << 14,
+    ListenerTaskGateBypass = 1 << 15,
+    ListenerSightObscuration = 1 << 16,
 }
 ```
 
-An older assembly may also contain the literal `"1.1"` without these members. A bridge supporting such builds must reflect for the property before entering code that references a new API type, or require a current Perfect Comms release.
+An API 1.1 assembly does not expose the API 1.2 capability. A bridge supporting older builds must reflect for new properties before entering code that references new API members, or require Perfect Comms 4.1.7 or newer.
 
 ---
 
@@ -273,6 +278,25 @@ For a local listener to hear a target, both need the same namespaced key and the
 
 See **[Channels](Mod-Integration-Channels)**.
 
+### Managed Team Radio
+
+```csharp
+public sealed record VoiceManagedRadioChannelResult(
+    string Key,
+    string Label,
+    string Badge);
+
+public static void RegisterManagedRadioChannel(
+    string modId,
+    Func<VoiceRuleContext, VoiceManagedRadioChannelResult?> channel);
+```
+
+Return one current membership or `null` for each resolved player. Perfect Comms namespaces `Key` by `modId`; players whose callbacks return the same key share a selectable private radio. `Label` is used in tooltips and `Badge` on compact/touch UI. Empty/control-character keys and oversized wire keys are ignored; duplicate keys for one player collapse to one choice.
+
+This primitive uses the existing Team Radio master and Tasks/Meeting policy. Perfect Comms adds eligible memberships after built-in selector choices, opens capture while its radio control is held (including in Push To Talk mode), synchronizes the selected key, applies the radio filter to matching members, and mutes living non-members before pair/general-channel routing. A claimed/stale key that is absent from the transmitting player's resolved memberships is muted. Dead listeners retain the existing ghost fallthrough.
+
+Use general `RegisterVoiceChannel` when your mod owns its own transmit state or wants a nonexclusive route. Use `RegisterManagedRadioChannel` when Perfect Comms should own selection, PTT, wire state, and private routing end to end.
+
 ---
 
 ## Listener origin, filter, and phase observer
@@ -287,7 +311,10 @@ public enum VoiceListenerMode
 public sealed record VoiceListenerResult(
     Vector2 Origin,
     float LightRadius,
-    VoiceListenerMode Mode);
+    VoiceListenerMode Mode)
+{
+    public bool BypassTaskVoiceGates { get; init; }
+}
 
 public sealed record VoiceListenerContext(
     PlayerControl Listener,
@@ -299,7 +326,10 @@ public sealed record VoiceListenerContext(
     public Func<string, float> GetNumberOption { get; init; }
 }
 
-public sealed record VoiceListenerFilterResult(bool Muffle);
+public sealed record VoiceListenerFilterResult(bool Muffle)
+{
+    public bool SightObscured { get; init; }
+}
 ```
 
 ```csharp
@@ -320,11 +350,11 @@ public static void RegisterContextualListenerFilter(
     Func<VoiceListenerContext, VoiceListenerFilterResult> filter);
 ```
 
-Legacy and contextual origins share one registration order; the first finite, non-null origin wins. An enabled built-in Parasite/Puppeteer control-hearing origin takes precedence. `Replace` hears only from the override during Tasks; `Additive` compares body and override routes and keeps the louder result per speaker.
+Original and contextual origins share one registration order; the first finite, non-null origin wins. `Replace` hears only from the override during Tasks; `Additive` compares body and override routes and keeps the louder result per speaker.
 
-Any negative `LightRadius`, including `-1`, inherits the local resolved light radius. `0` disables vision-radius limiting at the override. A positive value supplies an explicit radius; non-finite values normalize to inheritance.
+Any negative `LightRadius`, including `-1`, inherits the local resolved light radius. `0` disables vision-radius limiting at the override. A positive value supplies an explicit radius; non-finite values normalize to inheritance. `BypassTaskVoiceGates` can bypass only Tasks-wide `OnlyGhostsCanTalk` and Comms-sabotage receive gates; speaker mutes, phase policy, vent privacy, sight, distance, walls, and channel membership remain authoritative.
 
-Legacy and contextual filters also share one list. Any `true`/`Muffle` result muffles all audible incoming audio for the local listener. Failures are neutral.
+Original and contextual filters also share one list. Results compose restrictively. Any `Muffle` result applies the listener low-pass filter to all audible incoming audio. Any `SightObscured` result restricts sight-based hearing as temporarily blinded/obscured without revealing the source mod's private state. Failures are neutral for both fields.
 
 ```csharp
 public sealed record VoicePhaseChangedContext(
@@ -421,6 +451,16 @@ public static void RegisterOverlaySpeakerRule(
 
 See **[Overlay Privacy](Mod-Integration-Overlay-Privacy)** for the exact result records and safe-alias rules.
 
+## Overlay appearance
+
+```csharp
+public static void RegisterAnimatedColorRule(
+    string modId,
+    Func<int, bool> isAnimatedColor);
+```
+
+Animated-color classifiers compose additively: the first `true` marks that color id for Perfect Comms' animated rainbow speaking-avatar material. Exceptions are treated as `false`. Source mods register their own classifiers; Perfect Comms does not reflect mod-specific color state.
+
 ---
 
 ## Host options and tabs
@@ -474,7 +514,7 @@ public static void RegisterHostNumberOption(string modId, VoiceHostNumberOption 
 public static void RegisterModTab(string modId, string tabLabel);
 ```
 
-One exact mod id gets one tab; its first label wins. Rows render toggles, then enums, then numbers, preserving registration order inside each group. Values are session-local defaults/host snapshots, not BepInEx config.
+One exact mod id gets one tab; its first label wins. Rows render toggles, then enums, then numbers, preserving registration order inside each group. Local host values persist in Perfect Comms' global BepInEx config under encoded mod/key definitions; the connected host's values are synchronized as lobby overrides and never overwrite a client's stored local-host choices.
 
 The snapshot holds at most 256 mod-option values and identifies each scoped key/type with a 32-bit wire hash (numbers use a separate type salt); unknown hashes are ignored and collisions are not detected.
 
@@ -486,7 +526,7 @@ See **[Host Options & Tabs](Mod-Integration-Host-Options)**.
 
 An empty `modId` or null registration callback/option is ignored. Host options receive the validation above and the inventory is capped at 256 synced values. Registrations accumulate; only the exact mod tab is deduplicated.
 
-`Unregister(modId)` removes that id's rules, traits, pair rules, channels, listener callbacks, observers, overlay rules, gates, tab, option declarations, and option values. There is no individual unregister method.
+`Unregister(modId)` removes that id's rules, traits, pair rules, general/managed channels, listener callbacks, observers, overlay rules, animated-color rules, integration claims, gates, tab, option declarations, and active option values. Persisted local-host option entries remain available if the same mod/key registers again. There is no individual unregister method.
 
 The callback collection currently being evaluated is snapshotted. A callback may register or unregister safely without invalidating that pass; a new callback in the same collection begins on its next evaluation. Do normal cross-primitive registration outside callbacks rather than depending on same-frame timing between rules, gates, channels, and listeners.
 
@@ -497,12 +537,14 @@ The callback collection currently being evaluated is snapshotted. A callback may
 | Player traits | `None` |
 | Pair rule | `Pass` |
 | Channel | `null` |
+| Managed radio | `null` |
 | Listener origin | `null` |
-| Listener filter | not muffled |
+| Listener filter | not muffled or sight-obscured |
 | Phase observer | ignored exception |
 | Option visibility | visible |
 | Overlay viewer | `HideAll` |
 | Overlay speaker | `HideSource` |
+| Animated color | `false` |
 
 Audio callbacks run at snapshot cadence, roughly 20 times per second per applicable player. Listener filters and overlay rules may run once per rendered frame. Do not rely on an exact cadence.
 
@@ -510,7 +552,7 @@ Audio callbacks run at snapshot cadence, roughly 20 times per second per applica
 
 ## Current status / limitations
 
-**Currently broken:** None of the documented API 1.1 primitives on this page.
+**Currently broken:** None of the documented API 1.2 primitives on this page.
 
-- Perfect Comms synchronizes registered host-option values, not your role/modifier state, targets, pairings, lifecycle history, custom radio hold state, temporary permissions, buttons, keybinds, or role RPCs. The integrating mod owns gameplay state, UI, and netcode.
+- Perfect Comms synchronizes registered host-option values and persists local-host choices. It does not own your role/modifier state, targets, pairings, lifecycle history, or role RPCs. Managed Team Radio owns its existing selector/input/capture/wire path, not gameplay membership.
 - Host-option snapshots and local callback evaluation coordinate cooperative clients. They are not hostile-client authentication or enforcement.
